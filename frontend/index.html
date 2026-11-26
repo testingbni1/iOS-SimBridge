@@ -1,0 +1,2319 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>iOS SimBridge — Remote Simulator Mirror & Element Inspector</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            ide: {
+              bg: '#080c14',
+              panel: '#0d1320',
+              card: '#131c2e',
+              hover: '#1a263d',
+              border: '#1e293b',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* Custom scrollbar untuk nuansa developer IDE */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #080c14;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1e293b;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #334155;
+    }
+
+    /* Efek bezel realistis iOS */
+    .ios-bezel {
+      box-shadow:
+        0 0 0 2px #334155,
+        0 0 0 6px #0f172a,
+        0 25px 50px -12px rgba(0, 0, 0, 0.85),
+        0 0 40px rgba(6, 182, 212, 0.08);
+    }
+
+    /* Animasi pulse status koneksi */
+    @keyframes pulse-ring {
+      0% { transform: scale(0.85); opacity: 0.8; }
+      70% { transform: scale(1.6); opacity: 0; }
+      100% { transform: scale(1.6); opacity: 0; }
+    }
+    .status-pulse::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      background: inherit;
+      animation: pulse-ring 1.8s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+    }
+
+    /* Animasi tap ripple di layar simulator */
+    @keyframes tap-ripple {
+      0% { transform: translate(-50%, -50%) scale(0.3); opacity: 0.9; }
+      100% { transform: translate(-50%, -50%) scale(2.4); opacity: 0; }
+    }
+    .tap-indicator {
+      position: absolute;
+      width: 28px;
+      height: 28px;
+      border-radius: 9999px;
+      border: 2px solid #10b981;
+      background: rgba(16, 185, 129, 0.25);
+      pointer-events: none;
+      animation: tap-ripple 0.55s ease-out forwards;
+      z-index: 40;
+    }
+  </style>
+</head>
+<body class="bg-ide-bg text-slate-200 font-sans antialiased selection:bg-cyan-500/30 selection:text-cyan-200 min-h-screen flex flex-col lg:h-screen lg:overflow-hidden">
+
+  <!-- Toast Notification Container (Pengganti alert) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- ===================================================================== -->
+  <!-- TOP NAVIGATION & CONNECTION BAR                                       -->
+  <!-- ===================================================================== -->
+  <header class="bg-ide-panel border-b border-ide-border px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0 z-30">
+    <!-- Brand Logo & Title -->
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20 shrink-0">
+        <!-- Apple/Mobile Inspector Icon -->
+        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <rect x="6" y="2" width="12" height="20" rx="3" />
+          <path d="M10 5h4" stroke-linecap="round" />
+          <circle cx="12" cy="18" r="0.8" fill="currentColor" />
+          <path d="M9 10l2 2 4-4" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </div>
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h1 class="font-bold text-sm sm:text-base tracking-tight text-white">iOS SimBridge</h1>
+          <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/25">
+            Remote Mirror &amp; Inspector
+          </span>
+        </div>
+        <p class="text-[11px] text-slate-400 hidden sm:block">Akses iOS Simulator macOS dari Windows/Linux &amp; Inspect Accessibility ID</p>
+      </div>
+    </div>
+
+    <!-- Mode Switcher & Connection Controls -->
+    <div class="flex flex-wrap items-center gap-2.5 flex-1 justify-end">
+      <!-- Mode Toggle Pill -->
+      <div class="bg-ide-bg p-1 rounded-xl border border-ide-border flex items-center gap-1">
+        <button id="btn-mode-demo" onclick="switchAppMode('demo')"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 bg-cyan-600 text-white shadow-sm">
+          <span class="w-2 h-2 rounded-full bg-emerald-300"></span>
+          Demo Simulator (Offline)
+        </button>
+        <button id="btn-mode-live" onclick="switchAppMode('live')"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 text-slate-400 hover:text-slate-200">
+          <span class="w-2 h-2 rounded-full bg-slate-500" id="live-mode-dot"></span>
+          Live macOS Host
+        </button>
+      </div>
+
+      <!-- Demo Screen Switcher (Tampil saat Mode Simulasi) -->
+      <div id="demo-controls-bar" class="flex items-center gap-2">
+        <label for="demo-screen-select" class="text-xs text-slate-400 hidden md:inline">Layar Simulasi:</label>
+        <select id="demo-screen-select" onchange="changeDemoScreen(this.value)"
+          class="bg-ide-card border border-ide-border text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-cyan-500">
+          <option value="login">1. Layar Login Aplikasi</option>
+          <option value="ecommerce">2. Katalog E-Commerce</option>
+          <option value="profile">3. Profil &amp; Pengaturan</option>
+        </select>
+      </div>
+
+      <!-- Live macOS Bridge Connection Bar (Tampil saat Mode Live macOS Host) -->
+      <div id="live-controls-bar" class="hidden flex-wrap items-center gap-2">
+        <!-- Bridge Tunnel URL Input -->
+        <div class="flex items-center bg-ide-bg border border-ide-border rounded-lg overflow-hidden focus-within:border-cyan-500">
+          <span class="px-2.5 text-[11px] font-mono text-slate-400 bg-ide-card border-r border-ide-border py-1.5">Bridge URL</span>
+          <input id="input-bridge-url" type="text" oninput="saveBridgeCredentials()" placeholder="https://xxxx.trycloudflare.com"
+            class="bg-transparent text-xs font-mono text-slate-200 px-2.5 py-1.5 w-44 sm:w-52 focus:outline-none" />
+        </div>
+
+        <!-- Bridge Token Input with Show/Hide Toggle -->
+        <div class="flex items-center bg-ide-bg border border-ide-border rounded-lg overflow-hidden focus-within:border-cyan-500">
+          <span class="px-2 text-[11px] font-mono text-amber-400/90 bg-ide-card border-r border-ide-border py-1.5 flex items-center gap-1" title="BRIDGE_TOKEN dari terminal macOS">
+            <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            Token
+          </span>
+          <input id="input-bridge-token" type="password" oninput="saveBridgeCredentials()" placeholder="Masukkan BRIDGE_TOKEN dari macOS"
+            class="bg-transparent text-xs font-mono text-slate-200 px-2.5 py-1.5 w-40 sm:w-48 focus:outline-none" />
+          <button id="btn-toggle-token-vis" type="button" onclick="toggleTokenVisibility()" title="Tampilkan / Sembunyikan Bridge Token"
+            class="px-2 py-1.5 text-slate-400 hover:text-slate-200 transition-colors">
+            <svg id="icon-eye-show" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <svg id="icon-eye-hide" class="w-3.5 h-3.5 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Connect / Disconnect Toggle Button -->
+        <button id="btn-connect-bridge" onclick="toggleLiveConnection()"
+          class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M13 10V3L4 14h7v7l9-11h-7z" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span id="btn-connect-label">Connect</span>
+        </button>
+
+        <!-- Live Connection Status Pill -->
+        <div id="live-status-badge" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-[11px] font-medium text-slate-400">
+          <span id="live-status-dot" class="relative w-2 h-2 rounded-full bg-slate-500"></span>
+          <span id="live-status-text">Disconnected</span>
+        </div>
+      </div>
+
+      <!-- Device Profile & Orientation -->
+      <div class="flex items-center gap-1.5">
+        <select id="device-profile-select" onchange="changeDeviceProfile(this.value)" title="Pilih Profil Perangkat iOS"
+          class="bg-ide-card border border-ide-border text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-cyan-500">
+          <option value="iphone16pro">iPhone 16 Pro (393×852 pt)</option>
+          <option value="iphone15">iPhone 15 (393×852 pt)</option>
+          <option value="iphonese">iPhone SE (375×667 pt)</option>
+        </select>
+        <button onclick="toggleOrientation()" title="Putar Orientasi Layar (Portrait / Landscape)"
+          class="p-1.5 rounded-lg bg-ide-card hover:bg-ide-hover border border-ide-border text-slate-300 transition-colors">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Setup Server macOS Button -->
+      <button onclick="toggleSetupModal(true)"
+        class="bg-ide-card hover:bg-ide-hover border border-cyan-500/40 text-cyan-300 text-xs font-semibold px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 shadow-sm">
+        <svg class="w-3.5 h-3.5 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        Setup Server macOS
+      </button>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- THREE-PANE IDE WORKSPACE                                              -->
+  <!-- ===================================================================== -->
+  <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 overflow-y-auto lg:overflow-hidden">
+
+    <!-- =================================================================== -->
+    <!-- PANE 1 (LEFT - 4 COLS): LIVE SIMULATOR MIRROR & SVG OVERLAY         -->
+    <!-- =================================================================== -->
+    <section class="lg:col-span-4 bg-ide-bg border-b lg:border-b-0 lg:border-r border-ide-border flex flex-col min-h-[640px] lg:min-h-0">
+      <!-- Simulator Action Toolbar -->
+      <div class="bg-ide-panel border-b border-ide-border px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <!-- Inspect vs Tap Mode -->
+        <div class="flex items-center bg-ide-bg p-0.5 rounded-lg border border-ide-border">
+          <button id="btn-interact-inspect" onclick="setInteractionMode('inspect')"
+            class="px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1.5 bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 transition-all">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            Inspect
+          </button>
+          <button id="btn-interact-tap" onclick="setInteractionMode('tap')"
+            class="px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1.5 text-slate-400 hover:text-slate-200 transition-all">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M7 11.5V14m0-2.5v-6a1.5 1.5 0 113 0m-3 6a1.5 1.5 0 00-3 0v2a7.5 7.5 0 0015 0v-5a1.5 1.5 0 00-3 0m-6-3V11m0-5.5v-1a1.5 1.5 0 013 0v1m0 0V11m0-5.5a1.5 1.5 0 013 0v3m0 0V11" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            Tap Layar
+          </button>
+        </div>
+
+        <!-- Utility Buttons -->
+        <div class="flex items-center gap-1">
+          <button id="btn-toggle-boxes" onclick="toggleAllBoundingBoxes()" title="Tampilkan Semua Bounding Box"
+            class="p-1.5 rounded-lg bg-ide-card hover:bg-ide-hover border border-ide-border text-slate-400 hover:text-cyan-300 transition-colors">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button onclick="refreshSourceTree()" title="Refresh UI Hierarchy Tree"
+            class="p-1.5 rounded-lg bg-ide-card hover:bg-ide-hover border border-ide-border text-slate-300 hover:text-cyan-300 transition-colors">
+            <svg id="refresh-icon" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button onclick="triggerHomeButton()" title="Tombol Home iOS"
+            class="p-1.5 rounded-lg bg-ide-card hover:bg-ide-hover border border-ide-border text-slate-300 hover:text-emerald-300 transition-colors">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button onclick="downloadSnapshot()" title="Download Screenshot / XML Dump"
+            class="p-1.5 rounded-lg bg-ide-card hover:bg-ide-hover border border-ide-border text-slate-300 hover:text-cyan-300 transition-colors">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Simulator Viewport Stage -->
+      <div id="simulator-stage" class="flex-1 flex items-center justify-center p-4 overflow-auto relative bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:18px_18px]">
+        <!-- Realistic iOS Device Frame -->
+        <div id="device-bezel" class="ios-bezel relative bg-slate-950 rounded-[40px] p-2.5 transition-all duration-300 select-none">
+          <!-- Screen Viewport (Dimensi dihitung dinamis agar presisi dengan rasio iOS Points) -->
+          <div id="device-screen" class="relative bg-slate-900 rounded-[32px] overflow-hidden w-full h-full">
+            
+            <!-- Layer 1A: Simulated iOS Screen UI (Mode Simulasi) -->
+            <div id="demo-screen-canvas" class="absolute inset-0 w-full h-full overflow-hidden"></div>
+
+            <!-- Layer 1B: Live MJPEG Stream dari macOS WDA Bridge (Mode Live) -->
+            <div id="live-stream-wrapper" class="hidden absolute inset-0 w-full h-full bg-slate-950 flex flex-col items-center justify-center">
+              <img id="live-mjpeg-img" alt="Live iOS Simulator Stream" class="w-full h-full object-fill hidden" />
+              <div id="live-stream-placeholder" class="p-6 text-center flex flex-col items-center gap-3">
+                <div class="w-12 h-12 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-center text-cyan-400">
+                  <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </div>
+                <div>
+                  <p class="text-xs font-semibold text-slate-200">Menunggu Koneksi macOS Bridge</p>
+                  <p class="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                    Masukkan <span class="text-cyan-300 font-mono">Bridge URL</span> &amp; <span class="text-amber-300 font-mono">Bridge Token</span> dari Mac pada bar di atas lalu klik <span class="text-emerald-400 font-semibold">Connect</span>.
+                  </p>
+                </div>
+                <!-- Banner Error 401 Unauthorized -->
+                <div id="live-auth-error-banner" class="hidden w-full p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-[11px] text-left leading-relaxed">
+                  <p class="font-bold text-rose-200">401 Unauthorized — Token Ditolak</p>
+                  <p class="mt-0.5">Periksa kembali nilai <code class="font-mono text-rose-100">BRIDGE_TOKEN</code> yang tercetak di terminal macOS Anda.</p>
+                </div>
+                <button onclick="toggleSetupModal(true)" class="mt-1 px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-300 text-[11px] font-medium transition-colors">
+                  Lihat Panduan Setup Mac
+                </button>
+              </div>
+            </div>
+
+            <!-- Layer 2: Interactive SVG Bounding Box Overlay -->
+            <svg id="inspector-svg" class="absolute inset-0 w-full h-full z-20 cursor-crosshair" preserveAspectRatio="none">
+              <!-- Semua bounding box (opsional) -->
+              <g id="svg-all-boxes"></g>
+              <!-- Kotak sorotan hover -->
+              <g id="svg-hover-group" class="pointer-events-none hidden">
+                <rect id="svg-hover-rect" fill="rgba(6, 182, 212, 0.16)" stroke="#06b6d4" stroke-width="2" stroke-dasharray="4 3" rx="4" />
+              </g>
+              <!-- Kotak sorotan elemen terpilih -->
+              <g id="svg-selected-group" class="pointer-events-none hidden">
+                <rect id="svg-selected-rect" fill="rgba(16, 185, 129, 0.18)" stroke="#10b981" stroke-width="2.5" rx="4" />
+              </g>
+            </svg>
+
+            <!-- Floating Hover Tooltip di dalam layar -->
+            <div id="hover-floating-badge" class="hidden absolute z-30 pointer-events-none px-2 py-0.5 rounded bg-slate-950/95 border border-cyan-500/60 text-[10px] font-mono text-cyan-300 shadow-lg whitespace-nowrap"></div>
+
+            <!-- Tap Animation Layer -->
+            <div id="tap-effects-layer" class="absolute inset-0 pointer-events-none z-30"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Coordinate & Resolution Telemetry Bar -->
+      <div class="bg-ide-panel border-t border-ide-border px-3 py-1.5 flex items-center justify-between text-[11px] font-mono text-slate-400 shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="text-cyan-400">●</span>
+          <span id="telemetry-device">iPhone 16 Pro (393×852 pt)</span>
+        </div>
+        <div id="telemetry-coords" class="text-slate-300">X: -- pt, Y: -- pt</div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- PANE 2 (MIDDLE - 4 COLS): UI ACCESSIBILITY HIERARCHY TREE           -->
+    <!-- =================================================================== -->
+    <section class="lg:col-span-4 bg-ide-panel border-b lg:border-b-0 lg:border-r border-ide-border flex flex-col min-h-[480px] lg:min-h-0">
+      <!-- Header & Filter Search -->
+      <div class="p-3 border-b border-ide-border space-y-2.5 shrink-0">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Accessibility Hierarchy</h2>
+            <span id="tree-node-count" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">0 nodes</span>
+          </div>
+          <div class="flex items-center gap-1 text-[11px]">
+            <button onclick="expandAllTreeNodes(true)" class="px-2 py-0.5 rounded hover:bg-ide-hover text-slate-400 hover:text-slate-200 transition-colors">Expand</button>
+            <span class="text-slate-700">|</span>
+            <button onclick="expandAllTreeNodes(false)" class="px-2 py-0.5 rounded hover:bg-ide-hover text-slate-400 hover:text-slate-200 transition-colors">Collapse</button>
+          </div>
+        </div>
+
+        <!-- Search Input -->
+        <div class="relative">
+          <svg class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <input id="tree-search-input" type="text" oninput="renderAccessibilityTree()"
+            placeholder="Cari Accessibility ID, label, atau tipe..."
+            class="w-full bg-ide-bg border border-ide-border rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500" />
+        </div>
+
+        <!-- Quick Filter Checkboxes -->
+        <div class="flex items-center justify-between text-[11px] text-slate-400">
+          <label class="flex items-center gap-1.5 cursor-pointer hover:text-slate-200 select-none">
+            <input id="filter-only-id" type="checkbox" onchange="renderAccessibilityTree()"
+              class="rounded border-slate-700 bg-ide-bg text-cyan-500 focus:ring-0 focus:ring-offset-0" />
+            <span>Hanya elemen ber-ID (<code class="text-emerald-400">name</code>)</span>
+          </label>
+          <span id="id-coverage-badge" class="font-mono text-[10px] text-emerald-400">ID Coverage: 100%</span>
+        </div>
+      </div>
+
+      <!-- Nested Tree Container -->
+      <div id="tree-container" class="flex-1 overflow-y-auto p-2 font-mono text-xs space-y-0.5 select-none">
+        <!-- Diisi secara dinamis oleh JS -->
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- PANE 3 (RIGHT - 4 COLS): ELEMENT INSPECTOR & LOCATOR GENERATOR      -->
+    <!-- =================================================================== -->
+    <section class="lg:col-span-4 bg-ide-bg flex flex-col min-h-[540px] lg:min-h-0">
+      <!-- Header -->
+      <div class="bg-ide-panel border-b border-ide-border px-3.5 py-2.5 flex items-center justify-between shrink-0">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Inspector &amp; Locator Generator</h2>
+        <span id="selected-type-pill" class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">
+          Pilih Elemen
+        </span>
+      </div>
+
+      <!-- Scrollable Inspector Content -->
+      <div id="inspector-details-panel" class="flex-1 overflow-y-auto p-3.5 space-y-4">
+        <!-- Empty State -->
+        <div id="inspector-empty-state" class="h-full flex flex-col items-center justify-center text-center p-6 text-slate-500">
+          <svg class="w-10 h-10 mb-2 text-slate-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+            <path d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <p class="text-xs font-medium text-slate-400">Arahkan kursor &amp; klik elemen pada layar simulator</p>
+          <p class="text-[11px] mt-1">Atau pilih node dari Accessibility Hierarchy untuk melihat Accessibility ID dan kode automation.</p>
+        </div>
+
+        <!-- Active Element Details (Hidden until an element is selected) -->
+        <div id="inspector-active-content" class="hidden space-y-4">
+          
+          <!-- Banner Status Accessibility ID -->
+          <div id="id-status-banner" class="rounded-xl px-3 py-2.5 border text-xs flex items-start gap-2.5">
+            <!-- Diisi dinamis oleh JS -->
+          </div>
+
+          <!-- 1. Properti Elemen -->
+          <div class="bg-ide-panel border border-ide-border rounded-xl overflow-hidden">
+            <div class="px-3 py-2 bg-ide-card/60 border-b border-ide-border flex items-center justify-between">
+              <span class="text-[11px] font-semibold text-slate-300">Properti Elemen iOS</span>
+              <div class="flex items-center gap-1.5">
+                <span id="prop-center-tap" class="text-[10px] font-mono text-cyan-400">Center Tap: (0, 0)</span>
+                <button onclick="copyTextById('prop-center-tap', 'Koordinat Center Tap')" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">Salin</button>
+              </div>
+            </div>
+            <div class="divide-y divide-ide-border/70 text-xs">
+              <div class="grid grid-cols-3 px-3 py-1.5 items-center">
+                <span class="text-slate-400 text-[11px]">Accessibility ID</span>
+                <div class="col-span-2 flex items-center justify-between gap-2">
+                  <span id="prop-name" class="font-mono font-semibold text-emerald-400 truncate">-</span>
+                  <button id="btn-copy-id-inline" onclick="copyTextById('prop-name', 'Accessibility ID')" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0">Salin</button>
+                </div>
+              </div>
+              <div class="grid grid-cols-3 px-3 py-1.5 items-center">
+                <span class="text-slate-400 text-[11px]">Element Type</span>
+                <div class="col-span-2 flex items-center justify-between gap-2">
+                  <span id="prop-type" class="font-mono text-cyan-300 truncate">-</span>
+                  <button onclick="copyTextById('prop-type', 'Element Type')" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0">Salin</button>
+                </div>
+              </div>
+              <div class="grid grid-cols-3 px-3 py-1.5 items-center">
+                <span class="text-slate-400 text-[11px]">Label</span>
+                <div class="col-span-2 flex items-center justify-between gap-2">
+                  <span id="prop-label" class="text-slate-200 truncate">-</span>
+                  <button onclick="copyTextById('prop-label', 'Label')" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0">Salin</button>
+                </div>
+              </div>
+              <div class="grid grid-cols-3 px-3 py-1.5 items-center">
+                <span class="text-slate-400 text-[11px]">Value</span>
+                <div class="col-span-2 flex items-center justify-between gap-2">
+                  <span id="prop-value" class="font-mono text-slate-300 truncate">-</span>
+                  <button onclick="copyTextById('prop-value', 'Value')" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0">Salin</button>
+                </div>
+              </div>
+              <div class="grid grid-cols-3 px-3 py-1.5 items-center">
+                <span class="text-slate-400 text-[11px]">Status</span>
+                <div class="col-span-2 flex items-center gap-2 text-[11px] font-mono">
+                  <span id="prop-enabled" class="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400">enabled: true</span>
+                  <span id="prop-visible" class="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400">visible: true</span>
+                </div>
+              </div>
+              <div class="grid grid-cols-3 px-3 py-1.5 items-center">
+                <span class="text-slate-400 text-[11px]">Rect (Points)</span>
+                <div class="col-span-2 flex items-center justify-between gap-2">
+                  <span id="prop-rect" class="font-mono text-slate-300 truncate">x: 0, y: 0, w: 0, h: 0</span>
+                  <button onclick="copyTextById('prop-rect', 'Rect Points')" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0">Salin</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Aksi Cepat Elemen (Interactive Tap & Send Keys) -->
+          <div class="bg-ide-panel border border-ide-border rounded-xl p-3 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-semibold text-slate-300">Aksi Cepat ke Simulator</span>
+              <span class="text-[10px] text-slate-500">Uji interaksi langsung</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button onclick="executeElementTap()"
+                class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shrink-0">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path d="M15 15l-2 5L9 9l11 4-5 2z" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                Tap Elemen Ini
+              </button>
+              <div class="flex-1 flex items-center gap-1.5">
+                <input id="quick-send-keys-input" type="text" placeholder="Ketik teks untuk Send Keys..."
+                  class="w-full bg-ide-bg border border-ide-border rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-500" />
+                <button onclick="executeElementSendKeys()"
+                  class="bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold px-2.5 py-1.5 rounded-lg transition-colors shrink-0">
+                  Send Keys
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. Locator Siap Pakai (1-Click Copy) -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Locator Siap Pakai</span>
+              <span id="locator-quality-hint" class="text-[10px] text-emerald-400 font-medium">★ Rekomendasi Terbaik</span>
+            </div>
+            <div id="locators-list" class="space-y-2">
+              <!-- Diisi dinamis oleh JS -->
+            </div>
+          </div>
+
+          <!-- 4. Snippet Kode Automation -->
+          <div class="bg-ide-panel border border-ide-border rounded-xl overflow-hidden">
+            <div class="px-3 py-2 bg-ide-card/60 border-b border-ide-border flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-1">
+                <button onclick="setSnippetTab('appium-js')" data-tab="appium-js" class="snippet-tab px-2 py-1 rounded text-[11px] font-medium bg-cyan-600 text-white">Appium JS</button>
+                <button onclick="setSnippetTab('appium-py')" data-tab="appium-py" class="snippet-tab px-2 py-1 rounded text-[11px] font-medium text-slate-400 hover:text-slate-200">Python</button>
+                <button onclick="setSnippetTab('xcuitest')" data-tab="xcuitest" class="snippet-tab px-2 py-1 rounded text-[11px] font-medium text-slate-400 hover:text-slate-200">XCUITest</button>
+                <button onclick="setSnippetTab('maestro')" data-tab="maestro" class="snippet-tab px-2 py-1 rounded text-[11px] font-medium text-slate-400 hover:text-slate-200">Maestro</button>
+              </div>
+              <button onclick="copySnippetCode()" class="text-[11px] px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-cyan-300 font-medium transition-colors flex items-center gap-1">
+                <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                Salin Kode
+              </button>
+            </div>
+            <pre id="automation-code-block" class="p-3 text-[11px] font-mono text-slate-200 overflow-x-auto leading-relaxed bg-[#090d16]"></pre>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: SETUP SERVER MACOS & AKSES ONLINE                              -->
+  <!-- ===================================================================== -->
+  <div id="setup-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-ide-panel border border-slate-700 rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <!-- Modal Header -->
+      <div class="px-5 py-4 border-b border-ide-border flex items-center justify-between bg-ide-card/60">
+        <div>
+          <h3 class="text-base font-bold text-white flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-cyan-400"></span>
+            Setup Server macOS &amp; Tunnel Online (Akses dari Windows/Linux)
+          </h3>
+          <p class="text-xs text-slate-400 mt-0.5">Jalankan iOS Simulator di Mac (lokal atau Cloud Mac), lalu hubungkan ke website ini secara online.</p>
+        </div>
+        <button onclick="toggleSetupModal(false)" class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M6 18L18 6M6 6l12 12" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Modal Body -->
+      <div class="p-5 overflow-y-auto space-y-5 text-xs leading-relaxed">
+        
+        <!-- Step 1 -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-cyan-400 text-sm">Langkah 1: Jalankan iOS Simulator &amp; WebDriverAgent di macOS</span>
+            <button onclick="copyCodeBlock('code-step-1')" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium">Salin Perintah</button>
+          </div>
+          <p class="text-slate-400">Pastikan Xcode dan <code class="text-slate-200">WebDriverAgent</code> sudah terpasang di Mac Anda, lalu jalankan simulator dan port forwarding WDA (port <code class="text-cyan-300">8100</code> untuk UI Tree &amp; kontrol, port <code class="text-cyan-300">9100</code> untuk MJPEG screen mirror):</p>
+          <pre id="code-step-1" class="bg-ide-bg border border-ide-border rounded-xl p-3 font-mono text-[11px] text-emerald-300 overflow-x-auto"># 1. Nyalakan iOS Simulator &amp; install aplikasi uji (.app)
+xcrun simctl boot "iPhone 16 Pro"
+xcrun simctl install booted /path/to/YourApp.app
+
+# 2. Jalankan WebDriverAgent pada Simulator
+xcodebuild -project WebDriverAgent.xcodeproj \
+  -scheme WebDriverAgentRunner \
+  -destination 'platform=iOS Simulator,name=iPhone 16 Pro' test</pre>
+        </div>
+
+        <!-- Step 2 -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-cyan-400 text-sm">Langkah 2: Jalankan Node.js Bridge Server (<code class="font-mono">bridge.js</code>) di macOS</span>
+            <button onclick="copyCodeBlock('code-step-2')" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium">Copy bridge.js</button>
+          </div>
+          <p class="text-slate-400">Instal dependensi (<code class="text-slate-200">npm install express cors http-proxy-middleware</code>), simpan kode berikut sebagai <code class="text-slate-200">bridge.js</code> di Mac, lalu jalankan <code class="text-cyan-300">BRIDGE_TOKEN="rahasia123" node bridge.js</code>:</p>
+          <pre id="code-step-2" class="bg-ide-bg border border-ide-border rounded-xl p-3 font-mono text-[11px] text-slate-200 overflow-x-auto max-h-60">const express = require('express');
+const cors = require('cors');
+const crypto = require('crypto');
+const { createProxyMiddleware } = require('http-proxy-middleware');
+
+const app = express();
+const PORT = process.env.PORT || 3001;
+const WDA_API_TARGET = process.env.WDA_API_TARGET || 'http://127.0.0.1:8100';
+const WDA_STREAM_TARGET = process.env.WDA_STREAM_TARGET || 'http://127.0.0.1:9100';
+const BRIDGE_TOKEN = process.env.BRIDGE_TOKEN || crypto.randomBytes(16).toString('hex');
+
+const corsOptions = {
+  origin: '*',
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-bridge-token'],
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
+
+function authenticateToken(req, res, next) {
+  const authHeader = req.headers['authorization'];
+  const bearerToken = authHeader &amp;&amp; authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+  const providedToken = bearerToken || req.headers['x-bridge-token'] || req.query.token;
+
+  if (!providedToken || providedToken !== BRIDGE_TOKEN) {
+    return res.status(401).json({
+      error: 'Unauthorized',
+      message: 'Token bridge tidak valid atau tidak disertakan.',
+    });
+  }
+
+  if (req.query.token) {
+    const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    parsedUrl.searchParams.delete('token');
+    req.url = parsedUrl.pathname + parsedUrl.search;
+  }
+  next();
+}
+
+app.use(authenticateToken);
+
+app.get('/bridge-health', (req, res) => {
+  res.json({
+    status: 'connected',
+    message: 'macOS Simulator Bridge aktif dan terautentikasi.',
+    targets: { wdaApi: WDA_API_TARGET, wdaStream: WDA_STREAM_TARGET },
+  });
+});
+
+app.use('/stream', createProxyMiddleware({
+  target: WDA_STREAM_TARGET,
+  changeOrigin: true,
+  ws: false,
+  on: {
+    error: (err, req, res) =&gt; {
+      if (res &amp;&amp; !res.headersSent) {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Bad Gateway', message: 'WDA MJPEG Stream (9100) tidak aktif.' }));
+      }
+    },
+  },
+}));
+
+app.use('/', createProxyMiddleware({
+  target: WDA_API_TARGET,
+  changeOrigin: true,
+  on: {
+    error: (err, req, res) =&gt; {
+      if (res &amp;&amp; !res.headersSent) {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Bad Gateway', message: 'WDA API (8100) tidak aktif.' }));
+      }
+    },
+  },
+}));
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`🚀 iOS SimBridge aktif di http://localhost:${PORT}`);
+  console.log(`🔑 BRIDGE TOKEN : ${BRIDGE_TOKEN}`);
+});</pre>
+        </div>
+
+        <!-- Step 3 -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-cyan-400 text-sm">Langkah 3: Ekspos Secara Online ke Windows/Linux</span>
+            <button onclick="copyCodeBlock('code-step-3')" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium">Salin Perintah</button>
+          </div>
+          <p class="text-slate-400">Gunakan Cloudflare Tunnel (gratis tanpa konfigurasi router) untuk mendapatkan URL HTTPS publik, lalu tempel URL &amp; Token tersebut pada menu <strong class="text-slate-200">Live macOS Host</strong> di bagian atas:</p>
+          <pre id="code-step-3" class="bg-ide-bg border border-ide-border rounded-xl p-3 font-mono text-[11px] text-amber-300 overflow-x-auto">brew install cloudflared
+cloudflared tunnel --url http://localhost:3001</pre>
+        </div>
+
+      </div>
+
+      <!-- Modal Footer -->
+      <div class="px-5 py-3 border-t border-ide-border bg-ide-card/40 flex justify-end">
+        <button onclick="toggleSetupModal(false)" class="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition-colors">
+          Mengerti &amp; Tutup
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- JAVASCRIPT APPLICATION LOGIC                                          -->
+  <!-- ===================================================================== -->
+  <script>
+    // =========================================================================
+    // 1. STATE APLIKASI & KONFIGURASI PERANGKAT
+    // =========================================================================
+    const DEVICE_PROFILES = {
+      iphone16pro: { name: 'iPhone 16 Pro', width: 393, height: 852, island: 'dynamic' },
+      iphone15:    { name: 'iPhone 15', width: 393, height: 852, island: 'dynamic' },
+      iphonese:    { name: 'iPhone SE', width: 375, height: 667, island: 'classic' }
+    };
+
+    const state = {
+      appMode: 'demo',            // 'demo' | 'live'
+      interactionMode: 'inspect', // 'inspect' | 'tap'
+      showAllBoxes: false,
+      deviceKey: 'iphone16pro',
+      orientation: 'portrait',    // 'portrait' | 'landscape'
+      demoScreen: 'login',        // 'login' | 'ecommerce' | 'profile'
+      snippetTab: 'appium-js',
+
+      // State interaktif untuk Mode Simulasi (dapat diubah lewat klik/ketik!)
+      demoData: {
+        email: 'qa.engineer@perusahaan.id',
+        password: '••••••••••••',
+        rememberMe: true,
+        loginMessage: '',
+        searchQuery: '',
+        selectedCategory: 'Semua',
+        cartCount: 2,
+        pushNotif: true,
+        biometricAuth: true,
+        environment: 'Staging (v2.14.0)'
+      },
+
+      // Konfigurasi Live macOS Bridge
+      live: {
+        baseUrl: '',
+        token: '',
+        sessionId: null,
+        connected: false
+      },
+
+      // Tree & Selection State
+      rootNode: null,
+      flatNodes: [],
+      expandedUids: new Set(['0', '0.0', '0.0.0', '0.0.0.1']),
+      hoveredUid: null,
+      selectedUid: null
+    };
+
+    // =========================================================================
+    // 2. TOAST NOTIFICATION & CLIPBOARD UTILITIES
+    // =========================================================================
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const toast = document.createElement('div');
+      const colors = {
+        success: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200',
+        error: 'bg-rose-950/95 border-rose-500/50 text-rose-200',
+        warn: 'bg-amber-950/95 border-amber-500/50 text-amber-200',
+        info: 'bg-slate-900/95 border-cyan-500/40 text-slate-200'
+      };
+      toast.className = `pointer-events-auto px-3.5 py-2.5 rounded-xl border shadow-xl text-xs font-medium backdrop-blur-md transition-all duration-300 ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(6px)';
+        setTimeout(() => toast.remove(), 300);
+      }, 2800);
+    }
+
+    function copyToClipboard(text, label = 'Teks') {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        showToast(`${label} berhasil disalin ke clipboard!`, 'success');
+      } catch {
+        showToast(`Gagal menyalin ${label}`, 'error');
+      }
+      textarea.remove();
+    }
+
+    function copyTextById(elId, label = 'Teks') {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      const val = el.textContent.trim();
+      if (!val || val === '-' || val === '(Tidak ada Accessibility ID)') return;
+      copyToClipboard(val, label);
+    }
+
+    function copyCodeBlock(elId) {
+      const el = document.getElementById(elId);
+      if (el) copyToClipboard(el.textContent, 'Kode');
+    }
+
+    function saveBridgeCredentials() {
+      const urlVal = document.getElementById('input-bridge-url').value.trim();
+      const tokenVal = document.getElementById('input-bridge-token').value.trim();
+      state.live.baseUrl = urlVal;
+      state.live.token = tokenVal;
+      try {
+        localStorage.setItem('simbridge_url', urlVal);
+        localStorage.setItem('simbridge_token', tokenVal);
+      } catch {
+        // Abaikan jika storage dibatasi
+      }
+    }
+
+    function loadBridgeCredentials() {
+      try {
+        const savedUrl = localStorage.getItem('simbridge_url') || '';
+        const savedToken = localStorage.getItem('simbridge_token') || '';
+        document.getElementById('input-bridge-url').value = savedUrl;
+        document.getElementById('input-bridge-token').value = savedToken;
+        state.live.baseUrl = savedUrl;
+        state.live.token = savedToken;
+      } catch {
+        // Abaikan jika storage dibatasi
+      }
+    }
+
+    function toggleTokenVisibility() {
+      const input = document.getElementById('input-bridge-token');
+      const eyeShow = document.getElementById('icon-eye-show');
+      const eyeHide = document.getElementById('icon-eye-hide');
+      if (input.type === 'password') {
+        input.type = 'text';
+        eyeShow.classList.add('hidden');
+        eyeHide.classList.remove('hidden');
+      } else {
+        input.type = 'password';
+        eyeShow.classList.remove('hidden');
+        eyeHide.classList.add('hidden');
+      }
+    }
+
+    // =========================================================================
+    // 3. DIMENSI PERANGKAT & SKALA KOORDINAT IOS POINTS
+    // =========================================================================
+    function getLogicalDimensions() {
+      // Pada Live Mode, gunakan dimensi root node asli dari WDA jika tersedia
+      if (state.appMode === 'live' && state.rootNode && state.rootNode.rect && state.rootNode.rect.width > 0 && state.rootNode.rect.height > 0) {
+        return {
+          width: state.rootNode.rect.width,
+          height: state.rootNode.rect.height,
+          profile: DEVICE_PROFILES[state.deviceKey]
+        };
+      }
+      const profile = DEVICE_PROFILES[state.deviceKey];
+      if (state.orientation === 'landscape') {
+        return { width: profile.height, height: profile.width, profile };
+      }
+      return { width: profile.width, height: profile.height, profile };
+    }
+
+    function updateDeviceViewportSize() {
+      const { width, height, profile } = getLogicalDimensions();
+      const stage = document.getElementById('simulator-stage');
+      const bezel = document.getElementById('device-bezel');
+      const svg = document.getElementById('inspector-svg');
+
+      // Hitung ukuran visual optimal agar muat rapi di stage tanpa terpotong
+      const availW = Math.max(260, stage.clientWidth - 40);
+      const availH = Math.max(360, stage.clientHeight - 36);
+      const scale = Math.min(availW / width, availH / height, 0.92);
+
+      const renderW = Math.round(width * scale);
+      const renderH = Math.round(height * scale);
+
+      bezel.style.width = `${renderW + 20}px`;
+      bezel.style.height = `${renderH + 20}px`;
+
+      // Set SVG viewBox sama persis dengan dimensi iOS Points
+      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+
+      document.getElementById('telemetry-device').textContent =
+        `${profile.name} (${width}×${height} pt • ${state.orientation === 'portrait' ? 'Portrait' : 'Landscape'})`;
+    }
+
+    // =========================================================================
+    // 4. GENERATOR UI & ACCESSIBILITY TREE UNTUK MODE SIMULASI (DEMO)
+    // =========================================================================
+    function buildDemoTreeAndHTML() {
+      const { width, height, profile } = getLogicalDimensions();
+      const pad = 20;
+      const contentW = width - pad * 2;
+      const topSafe = state.orientation === 'portrait' ? (profile.island === 'dynamic' ? 54 : 28) : 20;
+
+      // Helper untuk membuat node WDA standar
+      const node = (type, name, label, value, rect, children = [], enabled = true) => ({
+        type, name, label, value, enabled, visible: true, rect, children
+      });
+
+      // Konversi koordinat iOS Points ke persentase relatif terhadap layar penuh
+      // agar selalu sejajar 1:1 dengan SVG viewBox di semua ukuran browser
+      const pctStyle = (r) =>
+        `position:absolute; left:${(r.x / width) * 100}%; top:${(r.y / height) * 100}%; width:${(r.width / width) * 100}%; height:${(r.height / height) * 100}%;`;
+
+      let screenNodes = [];
+      let screenHTML = '';
+
+      // Status Bar iOS (menggunakan position:absolute agar tidak menggeser elemen di bawahnya)
+      const rStatusBar = { x: 0, y: 0, width, height: topSafe };
+      const statusBar = node(
+        'XCUIElementTypeStatusBar',
+        'status_bar_ios',
+        'Status Bar',
+        '19:46',
+        rStatusBar,
+        [
+          node('XCUIElementTypeStaticText', 'status_time', '19:46', '19:46', { x: 24, y: 14, width: 48, height: 18 }),
+          node('XCUIElementTypeStaticText', 'status_battery', '100% Baterai', '100%', { x: width - 74, y: 14, width: 52, height: 18 })
+        ]
+      );
+
+      const dynamicIslandHTML = (state.orientation === 'portrait' && profile.island === 'dynamic')
+        ? `<div class="absolute top-2 left-1/2 -translate-x-1/2 w-20 h-5 bg-black rounded-full z-10 flex items-center justify-end px-2 border border-slate-800/80">
+             <span class="w-1.5 h-1.5 rounded-full bg-indigo-950 border border-indigo-700/50"></span>
+           </div>`
+        : '';
+
+      const statusBarHTML = `
+        <div style="${pctStyle(rStatusBar)}" class="px-5 flex items-center justify-between text-[10px] font-semibold text-white">
+          <span>19:46</span>
+          ${dynamicIslandHTML}
+          <div class="flex items-center gap-1 text-[9px]">
+            <span>5G</span>
+            <span class="px-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">100%</span>
+          </div>
+        </div>
+      `;
+
+      // -----------------------------------------------------------------------
+      // LAYAR 1: LOGIN APLIKASI
+      // -----------------------------------------------------------------------
+      if (state.demoScreen === 'login') {
+        const yHeader = topSafe + 18;
+        const yEmail = yHeader + 92;
+        const yPass = yEmail + 74;
+        const yRemember = yPass + 68;
+        const yLoginBtn = yRemember + 44;
+        const yAppleBtn = yLoginBtn + 64;
+        const yGoogleBtn = yAppleBtn + 52;
+
+        const rLogo = { x: pad, y: yHeader, width: 48, height: 48 };
+        const rTitle = { x: pad, y: yHeader + 56, width: contentW, height: 28 };
+        const rEmail = { x: pad, y: yEmail, width: contentW, height: 52 };
+        const rPass = { x: pad, y: yPass, width: contentW, height: 52 };
+        const rSwitch = { x: pad, y: yRemember, width: 175, height: 32 };
+        const rForgot = { x: width - pad - 110, y: yRemember, width: 110, height: 32 };
+        const rLoginBtn = { x: pad, y: yLoginBtn, width: contentW, height: 48 };
+        const rAppleBtn = { x: pad, y: yAppleBtn, width: contentW, height: 42 };
+        const rGoogleBtn = { x: pad, y: yGoogleBtn, width: contentW, height: 42 };
+
+        screenNodes = [
+          node('XCUIElementTypeImage', 'img_brand_logo', 'Logo Aplikasi FinTech', null, rLogo),
+          node('XCUIElementTypeStaticText', 'lbl_welcome_title', 'Masuk ke Akun Anda', 'Masuk ke Akun Anda', rTitle),
+          node('XCUIElementTypeTextField', 'input_email', 'Alamat Email', state.demoData.email, rEmail),
+          node('XCUIElementTypeSecureTextField', 'input_password', 'Kata Sandi', state.demoData.password, rPass),
+          node('XCUIElementTypeSwitch', 'switch_remember_me', 'Ingat Sesi Saya', state.demoData.rememberMe ? '1' : '0', rSwitch),
+          node('XCUIElementTypeButton', null, 'Lupa Sandi?', null, rForgot),
+          node('XCUIElementTypeButton', 'btn_submit_login', 'Masuk Sekarang', null, rLoginBtn),
+          node('XCUIElementTypeButton', 'btn_sso_apple', 'Lanjutkan dengan Apple', null, rAppleBtn),
+          node('XCUIElementTypeButton', 'btn_sso_google', 'Lanjutkan dengan Google', null, rGoogleBtn)
+        ];
+
+        screenHTML = `
+          <div class="w-full h-full bg-gradient-to-b from-[#0b1221] via-[#0f172a] to-[#090e1a] text-white relative">
+            ${statusBarHTML}
+            <div style="${pctStyle(rLogo)}"
+                 class="rounded-2xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center font-bold text-base shadow-lg">
+              SB
+            </div>
+            <div style="${pctStyle(rTitle)}"
+                 class="text-base font-bold tracking-tight text-white flex items-center">
+              Masuk ke Akun Anda
+            </div>
+
+            <!-- Email Field -->
+            <div style="${pctStyle(rEmail)}"
+                 class="bg-slate-900/90 border border-slate-700/80 rounded-xl px-3 flex flex-col justify-center">
+              <span class="text-[8px] uppercase tracking-wider text-cyan-400 font-semibold">Email Perusahaan</span>
+              <span class="text-[11px] font-mono text-slate-100 truncate">${escapeHtml(state.demoData.email || 'Masukkan email...')}</span>
+            </div>
+
+            <!-- Password Field -->
+            <div style="${pctStyle(rPass)}"
+                 class="bg-slate-900/90 border border-slate-700/80 rounded-xl px-3 flex flex-col justify-center">
+              <span class="text-[8px] uppercase tracking-wider text-slate-400 font-semibold">Kata Sandi</span>
+              <span class="text-[11px] font-mono text-slate-100 truncate">${escapeHtml(state.demoData.password || '••••••••')}</span>
+            </div>
+
+            <!-- Remember Me Switch -->
+            <div style="${pctStyle(rSwitch)}"
+                 class="flex items-center gap-2">
+              <div class="w-8 h-4 rounded-full p-0.5 transition-colors shrink-0 ${state.demoData.rememberMe ? 'bg-emerald-500' : 'bg-slate-700'}">
+                <div class="w-3 h-3 rounded-full bg-white transition-transform ${state.demoData.rememberMe ? 'translate-x-4' : 'translate-x-0'}"></div>
+              </div>
+              <span class="text-[10px] text-slate-300 truncate">Ingat Sesi Saya</span>
+            </div>
+
+            <!-- Forgot Password (No ID) -->
+            <div style="${pctStyle(rForgot)}"
+                 class="flex items-center justify-end text-[10px] text-cyan-400 font-medium">
+              Lupa Sandi?
+            </div>
+
+            <!-- Primary Login Button -->
+            <div style="${pctStyle(rLoginBtn)}"
+                 class="rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 flex items-center justify-center font-semibold text-xs text-white shadow-lg shadow-cyan-500/25">
+              Masuk Sekarang
+            </div>
+
+            <!-- SSO Apple -->
+            <div style="${pctStyle(rAppleBtn)}"
+                 class="rounded-xl bg-white text-slate-950 flex items-center justify-center gap-1.5 font-semibold text-[11px]">
+              <span></span><span>Lanjutkan dengan Apple</span>
+            </div>
+
+            <!-- SSO Google -->
+            <div style="${pctStyle(rGoogleBtn)}"
+                 class="rounded-xl bg-slate-800/90 border border-slate-700 text-slate-200 flex items-center justify-center gap-1.5 font-medium text-[11px]">
+              <span class="text-cyan-400 font-bold">G</span><span>Lanjutkan dengan Google</span>
+            </div>
+
+            ${state.demoData.loginMessage ? `
+              <div style="position:absolute; left:${(pad / width) * 100}%; bottom:3%; width:${(contentW / width) * 100}%;"
+                   class="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] text-center">
+                ${escapeHtml(state.demoData.loginMessage)}
+              </div>` : ''}
+          </div>
+        `;
+      }
+
+      // -----------------------------------------------------------------------
+      // LAYAR 2: KATALOG E-COMMERCE
+      // -----------------------------------------------------------------------
+      else if (state.demoScreen === 'ecommerce') {
+        const ySearch = topSafe + 12;
+        const yBanner = ySearch + 52;
+        const yCats = yBanner + 94;
+        const yProd1 = yCats + 44;
+        const yProd2 = yProd1 + 106;
+        const yTabBar = height - 64;
+
+        const rSearch = { x: pad, y: ySearch, width: contentW - 50, height: 40 };
+        const rCartTop = { x: width - pad - 40, y: ySearch, width: 40, height: 40 };
+        const rBanner = { x: pad, y: yBanner, width: contentW, height: 82 };
+        const rCat1 = { x: pad, y: yCats, width: 84, height: 32 };
+        const rCat2 = { x: pad + 92, y: yCats, width: 84, height: 32 };
+        const rCat3 = { x: pad + 184, y: yCats, width: 96, height: 32 };
+
+        const rCard1 = { x: pad, y: yProd1, width: contentW, height: 94 };
+        const rAdd1 = { x: width - pad - 88, y: yProd1 + 52, width: 76, height: 30 };
+
+        const rCard2 = { x: pad, y: yProd2, width: contentW, height: 94 };
+        const rAdd2 = { x: width - pad - 88, y: yProd2 + 52, width: 76, height: 30 };
+
+        const rTabBar = { x: 0, y: yTabBar, width, height: 64 };
+        const rTabHome = { x: pad, y: yTabBar + 8, width: 95, height: 44 };
+        const rTabCart = { x: width / 2 - 48, y: yTabBar + 8, width: 96, height: 44 };
+        const rTabProfile = { x: width - pad - 95, y: yTabBar + 8, width: 95, height: 44 };
+
+        screenNodes = [
+          node('XCUIElementTypeSearchField', 'search_products', 'Cari Produk Elektronik', state.demoData.searchQuery || 'Cari iPhone, MacBook...', rSearch),
+          node('XCUIElementTypeButton', 'btn_header_cart', `Keranjang (${state.demoData.cartCount})`, `${state.demoData.cartCount}`, rCartTop),
+          node('XCUIElementTypeOther', 'banner_flash_sale', 'Promo Flash Sale 50%', null, rBanner),
+          node('XCUIElementTypeButton', 'chip_cat_all', 'Semua', null, rCat1),
+          node('XCUIElementTypeButton', 'chip_cat_audio', 'Audio', null, rCat2),
+          node('XCUIElementTypeButton', 'chip_cat_wearable', 'Wearable', null, rCat3),
+          node('XCUIElementTypeCell', 'card_product_airpods', 'AirPods Pro Gen 2', 'Rp 3.499.000', rCard1, [
+            node('XCUIElementTypeButton', 'btn_add_cart_airpods', '+ Keranjang', null, rAdd1)
+          ]),
+          node('XCUIElementTypeCell', 'card_product_watch', 'Apple Watch Ultra 2', 'Rp 12.999.000', rCard2, [
+            node('XCUIElementTypeButton', 'btn_add_cart_watch', '+ Keranjang', null, rAdd2)
+          ]),
+          node('XCUIElementTypeButton', 'tab_nav_home', 'Beranda', null, rTabHome),
+          node('XCUIElementTypeButton', 'tab_nav_cart', `Keranjang (${state.demoData.cartCount})`, `${state.demoData.cartCount}`, rTabCart),
+          node('XCUIElementTypeButton', 'tab_nav_profile', 'Profil', null, rTabProfile)
+        ];
+
+        screenHTML = `
+          <div class="w-full h-full bg-[#090f1d] text-white relative">
+            ${statusBarHTML}
+
+            <!-- Search Bar -->
+            <div style="${pctStyle(rSearch)}"
+                 class="bg-slate-900 border border-slate-700/80 rounded-xl px-2.5 flex items-center gap-1.5 text-[11px] text-slate-400">
+              <span>🔍</span>
+              <span class="truncate text-slate-200">${escapeHtml(state.demoData.searchQuery || 'Cari iPhone, MacBook...')}</span>
+            </div>
+
+            <!-- Cart Badge Button -->
+            <div style="${pctStyle(rCartTop)}"
+                 class="bg-slate-900 border border-slate-700 rounded-xl flex items-center justify-center relative">
+              <span class="text-xs">🛒</span>
+              <span class="absolute -top-1 -right-1 px-1 rounded-full bg-emerald-500 text-slate-950 font-bold text-[9px]">
+                ${state.demoData.cartCount}
+              </span>
+            </div>
+
+            <!-- Promo Banner -->
+            <div style="${pctStyle(rBanner)}"
+                 class="rounded-2xl bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-600 px-3 flex flex-col justify-center">
+              <span class="text-[9px] font-bold uppercase tracking-wider text-cyan-200">Flash Sale Hari Ini</span>
+              <span class="text-xs font-bold text-white mt-0.5 truncate">Diskon Aksesoris Apple s/d 50%</span>
+            </div>
+
+            <!-- Category Pills -->
+            ${[
+              { r: rCat1, name: 'Semua' },
+              { r: rCat2, name: 'Audio' },
+              { r: rCat3, name: 'Wearable' }
+            ].map(c => {
+              const active = state.demoData.selectedCategory === c.name;
+              return `<div style="${pctStyle(c.r)}"
+                           class="rounded-full text-[10px] font-medium flex items-center justify-center ${active ? 'bg-cyan-500 text-slate-950 font-semibold' : 'bg-slate-900 border border-slate-800 text-slate-300'}">
+                        ${c.name}
+                      </div>`;
+            }).join('')}
+
+            <!-- Product Card 1 -->
+            <div style="${pctStyle(rCard1)}"
+                 class="rounded-2xl bg-slate-900/90 border border-slate-800 px-2.5 flex items-center gap-2.5">
+              <div class="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center text-lg shrink-0">🎧</div>
+              <div class="min-w-0 flex-1">
+                <p class="text-[11px] font-bold text-white truncate">AirPods Pro Gen 2</p>
+                <p class="text-[10px] text-cyan-400 font-mono">Rp 3.499.000</p>
+              </div>
+            </div>
+            <div style="${pctStyle(rAdd1)}"
+                 class="rounded-lg bg-emerald-600 text-white text-[9px] font-semibold flex items-center justify-center">
+              + Keranjang
+            </div>
+
+            <!-- Product Card 2 -->
+            <div style="${pctStyle(rCard2)}"
+                 class="rounded-2xl bg-slate-900/90 border border-slate-800 px-2.5 flex items-center gap-2.5">
+              <div class="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center text-lg shrink-0">⌚</div>
+              <div class="min-w-0 flex-1">
+                <p class="text-[11px] font-bold text-white truncate">Apple Watch Ultra 2</p>
+                <p class="text-[10px] text-cyan-400 font-mono">Rp 12.999.000</p>
+              </div>
+            </div>
+            <div style="${pctStyle(rAdd2)}"
+                 class="rounded-lg bg-emerald-600 text-white text-[9px] font-semibold flex items-center justify-center">
+              + Keranjang
+            </div>
+
+            <!-- Bottom Tab Bar -->
+            <div style="${pctStyle(rTabBar)}" class="bg-slate-950/95 border-t border-slate-800"></div>
+            <div style="${pctStyle(rTabHome)}"
+                 class="flex flex-col items-center justify-center text-cyan-400 text-[9px] font-semibold">
+              <span>🏠</span><span>Beranda</span>
+            </div>
+            <div style="${pctStyle(rTabCart)}"
+                 class="flex flex-col items-center justify-center text-slate-400 text-[9px]">
+              <span>🛍️</span><span>Keranjang (${state.demoData.cartCount})</span>
+            </div>
+            <div style="${pctStyle(rTabProfile)}"
+                 class="flex flex-col items-center justify-center text-slate-400 text-[9px]">
+              <span>👤</span><span>Profil</span>
+            </div>
+          </div>
+        `;
+      }
+
+      // -----------------------------------------------------------------------
+      // LAYAR 3: PROFIL & PENGATURAN QA
+      // -----------------------------------------------------------------------
+      else {
+        const yCard = topSafe + 16;
+        const yRow1 = yCard + 96;
+        const yRow2 = yRow1 + 60;
+        const yRow3 = yRow2 + 60;
+        const yLogout = yRow3 + 74;
+
+        const rProfileCard = { x: pad, y: yCard, width: contentW, height: 78 };
+        const rNotifSwitch = { x: pad, y: yRow1, width: contentW, height: 48 };
+        const rBioSwitch = { x: pad, y: yRow2, width: contentW, height: 48 };
+        const rEnvBtn = { x: pad, y: yRow3, width: contentW, height: 48 };
+        const rLogoutBtn = { x: pad, y: yLogout, width: contentW, height: 46 };
+
+        screenNodes = [
+          node('XCUIElementTypeOther', 'card_user_profile', 'Raka Pratama - Senior QA Automation', null, rProfileCard),
+          node('XCUIElementTypeSwitch', 'switch_push_notif', 'Notifikasi Build & CI/CD', state.demoData.pushNotif ? '1' : '0', rNotifSwitch),
+          node('XCUIElementTypeSwitch', 'switch_biometric_auth', 'Login Biometrik Face ID', state.demoData.biometricAuth ? '1' : '0', rBioSwitch),
+          node('XCUIElementTypeButton', 'btn_env_switcher', 'Server Environment', state.demoData.environment, rEnvBtn),
+          node('XCUIElementTypeButton', 'btn_logout_account', 'Keluar dari Akun', null, rLogoutBtn)
+        ];
+
+        screenHTML = `
+          <div class="w-full h-full bg-[#090f1d] text-white relative">
+            ${statusBarHTML}
+
+            <div style="${pctStyle(rProfileCard)}"
+                 class="rounded-2xl bg-slate-900 border border-slate-800 px-3 flex items-center gap-2.5">
+              <div class="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 to-cyan-600 flex items-center justify-center font-bold text-xs text-slate-950 shrink-0">
+                QA
+              </div>
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-white truncate">Raka Pratama</p>
+                <p class="text-[10px] text-slate-400 truncate">Senior QA Automation Engineer</p>
+              </div>
+            </div>
+
+            <!-- Switch 1 -->
+            <div style="${pctStyle(rNotifSwitch)}"
+                 class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 flex items-center justify-between">
+              <span class="text-[11px] text-slate-200 truncate">Notifikasi Build &amp; CI/CD</span>
+              <div class="w-8 h-4 rounded-full p-0.5 shrink-0 ${state.demoData.pushNotif ? 'bg-emerald-500' : 'bg-slate-700'}">
+                <div class="w-3 h-3 rounded-full bg-white transition-transform ${state.demoData.pushNotif ? 'translate-x-4' : 'translate-x-0'}"></div>
+              </div>
+            </div>
+
+            <!-- Switch 2 -->
+            <div style="${pctStyle(rBioSwitch)}"
+                 class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 flex items-center justify-between">
+              <span class="text-[11px] text-slate-200 truncate">Login Biometrik Face ID</span>
+              <div class="w-8 h-4 rounded-full p-0.5 shrink-0 ${state.demoData.biometricAuth ? 'bg-emerald-500' : 'bg-slate-700'}">
+                <div class="w-3 h-3 rounded-full bg-white transition-transform ${state.demoData.biometricAuth ? 'translate-x-4' : 'translate-x-0'}"></div>
+              </div>
+            </div>
+
+            <!-- Environment Switcher -->
+            <div style="${pctStyle(rEnvBtn)}"
+                 class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 flex items-center justify-between">
+              <span class="text-[11px] text-slate-200">Environment</span>
+              <span class="text-[10px] font-mono text-cyan-400">${escapeHtml(state.demoData.environment)}</span>
+            </div>
+
+            <!-- Logout Button -->
+            <div style="${pctStyle(rLogoutBtn)}"
+                 class="rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-400 font-semibold text-xs flex items-center justify-center">
+              Keluar dari Akun
+            </div>
+          </div>
+        `;
+      }
+
+      // Root XCUIApplication Tree
+      const root = node(
+        'XCUIApplication',
+        'com.simbridge.demoapp',
+        'SimBridge Demo App',
+        null,
+        { x: 0, y: 0, width, height },
+        [
+          node('XCUIElementTypeWindow', null, 'Main Window', null, { x: 0, y: 0, width, height }, [
+            statusBar,
+            node('XCUIElementTypeOther', 'root_view_container', 'Screen Container', null, { x: 0, y: topSafe, width, height: height - topSafe }, screenNodes)
+          ])
+        ]
+      );
+
+      document.getElementById('demo-screen-canvas').innerHTML = screenHTML;
+      ingestAccessibilityTree(root);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // =========================================================================
+    // 5. NORMALISASI & INDEXING ACCESSIBILITY TREE (DEMO & LIVE WDA JSON)
+    // =========================================================================
+    function ingestAccessibilityTree(rawRoot) {
+      // WDA /source?format=json terkadang membungkus root di dalam property `value`
+      const actualRoot = (rawRoot && rawRoot.value && rawRoot.value.type) ? rawRoot.value : rawRoot;
+      const flat = [];
+
+      function traverse(n, uid = '0', parentUid = null, depth = 0) {
+        if (!n || typeof n !== 'object') return null;
+        const rect = n.rect || { x: 0, y: 0, width: 0, height: 0 };
+        const normalized = {
+          _uid: uid,
+          _parentUid: parentUid,
+          _depth: depth,
+          type: n.type || 'XCUIElementTypeOther',
+          name: n.name || null,
+          label: n.label || null,
+          value: n.value !== undefined && n.value !== null ? String(n.value) : null,
+          enabled: n.enabled !== false,
+          visible: n.visible !== false,
+          rect: {
+            x: Math.round(Number(rect.x) || 0),
+            y: Math.round(Number(rect.y) || 0),
+            width: Math.round(Number(rect.width) || 0),
+            height: Math.round(Number(rect.height) || 0)
+          },
+          children: []
+        };
+
+        flat.push(normalized);
+
+        if (Array.isArray(n.children)) {
+          n.children.forEach((child, idx) => {
+            const cNode = traverse(child, `${uid}.${idx}`, uid, depth + 1);
+            if (cNode) normalized.children.push(cNode);
+          });
+        }
+        return normalized;
+      }
+
+      state.rootNode = traverse(actualRoot);
+      state.flatNodes = flat;
+
+      // Perbarui dimensi SVG viewBox agar sinkron 1:1 dengan koordinat WDA
+      updateDeviceViewportSize();
+
+      // Hitung cakupan Accessibility ID pada elemen interaktif / leaf
+      const interactiveNodes = flat.filter(n =>
+        n.children.length === 0 || ['XCUIElementTypeButton', 'XCUIElementTypeTextField', 'XCUIElementTypeSecureTextField', 'XCUIElementTypeSwitch'].includes(n.type)
+      );
+      const withIdCount = interactiveNodes.filter(n => Boolean(n.name)).length;
+      const pct = interactiveNodes.length ? Math.round((withIdCount / interactiveNodes.length) * 100) : 100;
+      document.getElementById('id-coverage-badge').textContent = `ID Coverage: ${pct}%`;
+      document.getElementById('tree-node-count').textContent = `${flat.length} nodes`;
+
+      // Pertahankan seleksi jika UID masih ada, jika tidak pilih node pertama yang menarik
+      if (!state.selectedUid || !flat.some(n => n._uid === state.selectedUid)) {
+        const firstInteresting = flat.find(n => n.name && !['XCUIApplication', 'XCUIElementTypeWindow', 'XCUIElementTypeStatusBar', 'XCUIElementTypeOther'].includes(n.type)) || flat[0];
+        if (firstInteresting) selectNodeByUid(firstInteresting._uid, false);
+      } else {
+        selectNodeByUid(state.selectedUid, false);
+      }
+
+      renderAccessibilityTree();
+      renderSvgOverlay();
+    }
+
+    // =========================================================================
+    // 6. SVG OVERLAY & HIT-TESTING KOORDINAT IOS POINTS
+    // =========================================================================
+    function renderSvgOverlay() {
+      const allBoxesGroup = document.getElementById('svg-all-boxes');
+      allBoxesGroup.innerHTML = '';
+
+      if (state.showAllBoxes && state.flatNodes.length) {
+        state.flatNodes.forEach(n => {
+          if (!n.visible || n.rect.width <= 0 || n.rect.height <= 0) return;
+          if (['XCUIApplication', 'XCUIElementTypeWindow'].includes(n.type)) return;
+          const rectEl = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+          rectEl.setAttribute('x', n.rect.x);
+          rectEl.setAttribute('y', n.rect.y);
+          rectEl.setAttribute('width', n.rect.width);
+          rectEl.setAttribute('height', n.rect.height);
+          rectEl.setAttribute('fill', 'none');
+          rectEl.setAttribute('stroke', n.name ? 'rgba(16, 185, 129, 0.45)' : 'rgba(245, 158, 11, 0.45)');
+          rectEl.setAttribute('stroke-width', '1');
+          rectEl.setAttribute('stroke-dasharray', '3 2');
+          allBoxesGroup.appendChild(rectEl);
+        });
+      }
+
+      updateSvgHighlightBoxes();
+    }
+
+    function updateSvgHighlightBoxes() {
+      const hoverGroup = document.getElementById('svg-hover-group');
+      const hoverRect = document.getElementById('svg-hover-rect');
+      const selectedGroup = document.getElementById('svg-selected-group');
+      const selectedRect = document.getElementById('svg-selected-rect');
+      const badge = document.getElementById('hover-floating-badge');
+
+      const hoveredNode = state.flatNodes.find(n => n._uid === state.hoveredUid);
+      if (hoveredNode && state.interactionMode === 'inspect') {
+        hoverGroup.classList.remove('hidden');
+        hoverRect.setAttribute('x', hoveredNode.rect.x);
+        hoverRect.setAttribute('y', hoveredNode.rect.y);
+        hoverRect.setAttribute('width', hoveredNode.rect.width);
+        hoverRect.setAttribute('height', hoveredNode.rect.height);
+
+        const { width, height } = getLogicalDimensions();
+        const shortType = hoveredNode.type.replace('XCUIElementType', '');
+        const idTag = hoveredNode.name ? `#${hoveredNode.name}` : '(No ID)';
+        badge.textContent = `${shortType} • ${idTag}`;
+        badge.classList.remove('hidden');
+
+        // Posisikan badge secara proporsional di atas/bawah elemen
+        const pctX = Math.min(Math.max((hoveredNode.rect.x / width) * 100, 2), 55);
+        const topPt = hoveredNode.rect.y > 26 ? hoveredNode.rect.y - 22 : hoveredNode.rect.y + hoveredNode.rect.height + 4;
+        const pctY = Math.min(Math.max((topPt / height) * 100, 2), 92);
+        badge.style.left = `${pctX}%`;
+        badge.style.top = `${pctY}%`;
+      } else {
+        hoverGroup.classList.add('hidden');
+        badge.classList.add('hidden');
+      }
+
+      const selectedNode = state.flatNodes.find(n => n._uid === state.selectedUid);
+      if (selectedNode) {
+        selectedGroup.classList.remove('hidden');
+        selectedRect.setAttribute('x', selectedNode.rect.x);
+        selectedRect.setAttribute('y', selectedNode.rect.y);
+        selectedRect.setAttribute('width', selectedNode.rect.width);
+        selectedRect.setAttribute('height', selectedNode.rect.height);
+      } else {
+        selectedGroup.classList.add('hidden');
+      }
+    }
+
+    function clientToIosPoints(clientX, clientY) {
+      const svg = document.getElementById('inspector-svg');
+      const rect = svg.getBoundingClientRect();
+      const { width, height } = getLogicalDimensions();
+      const ptX = Math.round(((clientX - rect.left) / rect.width) * width);
+      const ptY = Math.round(((clientY - rect.top) / rect.height) * height);
+      return {
+        x: Math.max(0, Math.min(width, ptX)),
+        y: Math.max(0, Math.min(height, ptY))
+      };
+    }
+
+    function findDeepestNodeAtPoint(ptX, ptY) {
+      // Cari semua node visible yang memuat koordinat (ptX, ptY)
+      const matches = state.flatNodes.filter(n =>
+        n.visible &&
+        n.rect.width > 0 &&
+        n.rect.height > 0 &&
+        ptX >= n.rect.x &&
+        ptX <= n.rect.x + n.rect.width &&
+        ptY >= n.rect.y &&
+        ptY <= n.rect.y + n.rect.height
+      );
+      if (!matches.length) return null;
+
+      // Prioritaskan node terdalam (depth tertinggi) dan luas area terkecil
+      matches.sort((a, b) => {
+        if (b._depth !== a._depth) return b._depth - a._depth;
+        return (a.rect.width * a.rect.height) - (b.rect.width * b.rect.height);
+      });
+      return matches[0];
+    }
+
+    // Event Listener Interaksi Mouse & Touch pada Layar Simulator
+    const inspectorSvg = document.getElementById('inspector-svg');
+
+    inspectorSvg.addEventListener('mousemove', (e) => {
+      const pt = clientToIosPoints(e.clientX, e.clientY);
+      document.getElementById('telemetry-coords').textContent = `X: ${pt.x} pt, Y: ${pt.y} pt`;
+
+      if (state.interactionMode === 'inspect') {
+        const hit = findDeepestNodeAtPoint(pt.x, pt.y);
+        const newHoverUid = hit ? hit._uid : null;
+        if (newHoverUid !== state.hoveredUid) {
+          state.hoveredUid = newHoverUid;
+          updateSvgHighlightBoxes();
+          highlightTreeRowHover(newHoverUid);
+        }
+      }
+    });
+
+    inspectorSvg.addEventListener('mouseleave', () => {
+      state.hoveredUid = null;
+      document.getElementById('telemetry-coords').textContent = 'X: -- pt, Y: -- pt';
+      updateSvgHighlightBoxes();
+      highlightTreeRowHover(null);
+    });
+
+    inspectorSvg.addEventListener('click', (e) => {
+      const pt = clientToIosPoints(e.clientX, e.clientY);
+      const hit = findDeepestNodeAtPoint(pt.x, pt.y);
+
+      if (state.interactionMode === 'inspect') {
+        if (hit) {
+          selectNodeByUid(hit._uid, true);
+        }
+      } else {
+        // Mode Tap: kirim sentuhan langsung ke layar simulator
+        if (hit) selectNodeByUid(hit._uid, false);
+        performTapAtCoordinate(pt.x, pt.y, hit);
+      }
+    });
+
+    function showTapVisualRipple(ptX, ptY) {
+      const { width, height } = getLogicalDimensions();
+      const layer = document.getElementById('tap-effects-layer');
+      const dot = document.createElement('div');
+      dot.className = 'tap-indicator';
+      dot.style.left = `${(ptX / width) * 100}%`;
+      dot.style.top = `${(ptY / height) * 100}%`;
+      layer.appendChild(dot);
+      setTimeout(() => dot.remove(), 600);
+    }
+
+    // =========================================================================
+    // 7. ACCESSIBILITY HIERARCHY TREE RENDERING & SYNC
+    // =========================================================================
+    function renderAccessibilityTree() {
+      const container = document.getElementById('tree-container');
+      const query = document.getElementById('tree-search-input').value.trim().toLowerCase();
+      const onlyWithId = document.getElementById('filter-only-id').checked;
+
+      if (!state.rootNode) {
+        container.innerHTML = '<div class="p-4 text-center text-slate-500">Hierarki UI kosong.</div>';
+        return;
+      }
+
+      // Jika user sedang memfilter / mencari, tampilkan daftar datar yang cocok agar mudah ditemukan
+      if (query || onlyWithId) {
+        const filtered = state.flatNodes.filter(n => {
+          if (onlyWithId && !n.name) return false;
+          if (!query) return true;
+          const hay = `${n.name || ''} ${n.label || ''} ${n.type || ''} ${n.value || ''}`.toLowerCase();
+          return hay.includes(query);
+        });
+
+        if (!filtered.length) {
+          container.innerHTML = '<div class="p-6 text-center text-slate-500">Tidak ada elemen yang cocok dengan filter.</div>';
+          return;
+        }
+
+        container.innerHTML = filtered.map(n => renderTreeNodeRowHTML(n, false, 0)).join('');
+        return;
+      }
+
+      // Render Nested Tree
+      function buildNestedHTML(n) {
+        const hasChildren = n.children && n.children.length > 0;
+        const isExpanded = state.expandedUids.has(n._uid);
+        let html = renderTreeNodeRowHTML(n, hasChildren, n._depth, isExpanded);
+        if (hasChildren && isExpanded) {
+          html += n.children.map(child => buildNestedHTML(child)).join('');
+        }
+        return html;
+      }
+
+      container.innerHTML = buildNestedHTML(state.rootNode);
+    }
+
+    function renderTreeNodeRowHTML(n, hasChildren, depth, isExpanded = false) {
+      const isSelected = n._uid === state.selectedUid;
+      const isHovered = n._uid === state.hoveredUid;
+      const shortType = n.type.replace('XCUIElementType', '');
+      const indentPx = depth * 14;
+
+      const rowBg = isSelected
+        ? 'bg-emerald-500/15 border-emerald-500/40 text-white'
+        : isHovered
+          ? 'bg-cyan-500/15 border-cyan-500/30 text-cyan-200'
+          : 'border-transparent hover:bg-ide-hover text-slate-300';
+
+      const idBadge = n.name
+        ? `<span class="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] truncate max-w-[140px]">#${escapeHtml(n.name)}</span>`
+        : (!['XCUIApplication', 'XCUIElementTypeWindow'].includes(n.type)
+            ? `<span class="px-1 py-0.2 rounded bg-amber-500/10 text-amber-400/80 border border-amber-500/20 text-[9px]">No ID</span>`
+            : '');
+
+      const labelSnippet = n.label
+        ? `<span class="text-slate-400 truncate max-w-[120px]">"${escapeHtml(n.label)}"</span>`
+        : '';
+
+      return `
+        <div data-tree-uid="${n._uid}"
+             style="padding-left: ${indentPx + 6}px"
+             onmouseenter="onTreeRowHover('${n._uid}')"
+             onmouseleave="onTreeRowHover(null)"
+             onclick="selectNodeByUid('${n._uid}', false)"
+             class="tree-row flex items-center gap-1.5 py-1 pr-2 rounded-md border cursor-pointer transition-colors ${rowBg}">
+          ${hasChildren
+            ? `<button onclick="event.stopPropagation(); toggleTreeExpand('${n._uid}')" class="w-4 h-4 flex items-center justify-center text-slate-500 hover:text-white shrink-0">
+                 ${isExpanded ? '▼' : '▶'}
+               </button>`
+            : `<span class="w-4 h-4 inline-block shrink-0"></span>`
+          }
+          <span class="text-cyan-400 font-semibold shrink-0">${escapeHtml(shortType)}</span>
+          ${idBadge}
+          ${labelSnippet}
+        </div>
+      `;
+    }
+
+    function toggleTreeExpand(uid) {
+      if (state.expandedUids.has(uid)) state.expandedUids.delete(uid);
+      else state.expandedUids.add(uid);
+      renderAccessibilityTree();
+    }
+
+    function expandAllTreeNodes(expand) {
+      if (expand) {
+        state.flatNodes.forEach(n => state.expandedUids.add(n._uid));
+      } else {
+        state.expandedUids = new Set(['0']);
+      }
+      renderAccessibilityTree();
+    }
+
+    function onTreeRowHover(uid) {
+      state.hoveredUid = uid;
+      updateSvgHighlightBoxes();
+    }
+
+    function highlightTreeRowHover(uid) {
+      document.querySelectorAll('.tree-row').forEach(el => {
+        const rowUid = el.getAttribute('data-tree-uid');
+        if (rowUid === state.selectedUid) return;
+        if (rowUid === uid) {
+          el.classList.add('bg-cyan-500/15', 'border-cyan-500/30');
+        } else {
+          el.classList.remove('bg-cyan-500/15', 'border-cyan-500/30');
+        }
+      });
+    }
+
+    function selectNodeByUid(uid, scrollIntoTree = true) {
+      state.selectedUid = uid;
+      const node = state.flatNodes.find(n => n._uid === uid);
+      if (!node) return;
+
+      // Auto-expand semua parent node di tree
+      let currParent = node._parentUid;
+      while (currParent) {
+        state.expandedUids.add(currParent);
+        const pObj = state.flatNodes.find(n => n._uid === currParent);
+        currParent = pObj ? pObj._parentUid : null;
+      }
+
+      renderAccessibilityTree();
+      updateSvgHighlightBoxes();
+      renderInspectorDetails(node);
+
+      if (scrollIntoTree) {
+        const rowEl = document.querySelector(`[data-tree-uid="${uid}"]`);
+        if (rowEl) rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    }
+
+    // =========================================================================
+    // 8. ELEMENT INSPECTOR & LOCATOR GENERATOR
+    // =========================================================================
+    function renderInspectorDetails(n) {
+      document.getElementById('inspector-empty-state').classList.add('hidden');
+      document.getElementById('inspector-active-content').classList.remove('hidden');
+
+      const shortType = n.type.replace('XCUIElementType', '');
+      document.getElementById('selected-type-pill').textContent = shortType;
+
+      // Render Banner Status Accessibility ID (Success vs Warning)
+      const bannerEl = document.getElementById('id-status-banner');
+      if (n.name) {
+        bannerEl.className = 'rounded-xl px-3 py-2.5 border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-xs flex items-start gap-2.5';
+        bannerEl.innerHTML = `
+          <span class="font-bold text-emerald-400 mt-0.5">✓</span>
+          <div class="min-w-0 flex-1">
+            <p class="font-semibold text-emerald-200">Accessibility ID Tersedia</p>
+            <p class="text-[11px] text-emerald-300/90 mt-0.5">Elemen memiliki <code class="font-mono text-white">#${escapeHtml(n.name)}</code> — stabil untuk automation testing.</p>
+          </div>
+        `;
+      } else {
+        bannerEl.className = 'rounded-xl px-3 py-2.5 border border-amber-500/40 bg-amber-500/10 text-amber-300 text-xs flex items-start gap-2.5';
+        bannerEl.innerHTML = `
+          <span class="font-bold text-amber-400 mt-0.5">⚠</span>
+          <div class="min-w-0 flex-1">
+            <p class="font-semibold text-amber-200">No Accessibility ID</p>
+            <p class="text-[11px] text-amber-300/90 mt-0.5">Disarankan tambah <code class="font-mono text-amber-100">.accessibilityIdentifier()</code> di kode iOS agar test tidak mudah patah.</p>
+          </div>
+        `;
+      }
+
+      const centerX = Math.round(n.rect.x + n.rect.width / 2);
+      const centerY = Math.round(n.rect.y + n.rect.height / 2);
+
+      document.getElementById('prop-center-tap').textContent = `Center Tap: (${centerX}, ${centerY})`;
+      document.getElementById('prop-name').textContent = n.name || '(Tidak ada Accessibility ID)';
+      document.getElementById('prop-name').className = n.name
+        ? 'font-mono font-semibold text-emerald-400 truncate'
+        : 'font-mono italic text-amber-400 truncate';
+
+      document.getElementById('prop-type').textContent = n.type;
+      document.getElementById('prop-label').textContent = n.label || '-';
+      document.getElementById('prop-value').textContent = n.value || '-';
+      document.getElementById('prop-enabled').textContent = `enabled: ${n.enabled}`;
+      document.getElementById('prop-visible').textContent = `visible: ${n.visible}`;
+      document.getElementById('prop-rect').textContent = `x: ${n.rect.x}, y: ${n.rect.y}, w: ${n.rect.width}, h: ${n.rect.height}`;
+
+      // Bangun daftar locator siap pakai
+      const locators = generateLocatorsForNode(n);
+      const hintEl = document.getElementById('locator-quality-hint');
+      hintEl.textContent = n.name
+        ? '★ Stabil (Accessibility ID tersedia)'
+        : '⚠ Tidak ada ID — Gunakan Predicate/XPath';
+      hintEl.className = n.name ? 'text-[10px] text-emerald-400 font-medium' : 'text-[10px] text-amber-400 font-medium';
+
+      const listEl = document.getElementById('locators-list');
+      listEl.innerHTML = locators.map((loc, i) => `
+        <div class="bg-ide-panel border ${loc.recommended ? 'border-emerald-500/40' : 'border-ide-border'} rounded-xl p-2.5 flex items-center justify-between gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10px] font-semibold uppercase tracking-wider ${loc.recommended ? 'text-emerald-400' : 'text-slate-400'}">${loc.title}</span>
+              ${loc.badge ? `<span class="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300">${loc.badge}</span>` : ''}
+            </div>
+            <p id="loc-val-${i}" class="font-mono text-[11px] text-slate-200 truncate mt-1">${escapeHtml(loc.value)}</p>
+          </div>
+          <button onclick="copyTextById('loc-val-${i}')"
+            class="px-2.5 py-1.5 rounded-lg bg-ide-card hover:bg-ide-hover border border-ide-border text-[11px] text-cyan-300 font-medium shrink-0 transition-colors">
+            Salin
+          </button>
+        </div>
+      `).join('');
+
+      renderAutomationSnippet(n);
+    }
+
+    function generateLocatorsForNode(n) {
+      const items = [];
+      if (n.name) {
+        items.push({
+          title: 'Accessibility ID (Appium / XCUITest)',
+          badge: 'Prioritas #1',
+          recommended: true,
+          value: n.name
+        });
+        items.push({
+          title: 'Appium Tilde Selector',
+          recommended: false,
+          value: `~${n.name}`
+        });
+        items.push({
+          title: 'iOS Predicate String',
+          recommended: false,
+          value: `type == '${n.type}' AND name == '${n.name}'`
+        });
+        items.push({
+          title: 'iOS Class Chain',
+          recommended: false,
+          value: `**/${n.type}[\`name == "${n.name}"\`]`
+        });
+        items.push({
+          title: 'XPath',
+          recommended: false,
+          value: `//${n.type}[@name="${n.name}"]`
+        });
+      } else if (n.label) {
+        items.push({
+          title: 'iOS Predicate String (by Label)',
+          badge: 'Fallback Terbaik',
+          recommended: true,
+          value: `type == '${n.type}' AND label == '${n.label}'`
+        });
+        items.push({
+          title: 'iOS Class Chain (by Label)',
+          recommended: false,
+          value: `**/${n.type}[\`label == "${n.label}"\`]`
+        });
+        items.push({
+          title: 'XPath (by Label)',
+          recommended: false,
+          value: `//${n.type}[@label="${n.label}"]`
+        });
+      } else {
+        items.push({
+          title: 'XPath (Structural)',
+          recommended: true,
+          value: `//${n.type}`
+        });
+      }
+      return items;
+    }
+
+    function setSnippetTab(tabName) {
+      state.snippetTab = tabName;
+      document.querySelectorAll('.snippet-tab').forEach(btn => {
+        if (btn.getAttribute('data-tab') === tabName) {
+          btn.className = 'snippet-tab px-2 py-1 rounded text-[11px] font-medium bg-cyan-600 text-white';
+        } else {
+          btn.className = 'snippet-tab px-2 py-1 rounded text-[11px] font-medium text-slate-400 hover:text-slate-200';
+        }
+      });
+      const node = state.flatNodes.find(n => n._uid === state.selectedUid);
+      if (node) renderAutomationSnippet(node);
+    }
+
+    function renderAutomationSnippet(n) {
+      const codeEl = document.getElementById('automation-code-block');
+      const isInput = ['XCUIElementTypeTextField', 'XCUIElementTypeSecureTextField', 'XCUIElementTypeSearchField'].includes(n.type);
+      const actionJS = isInput ? `await el.setValue('qa_test_input');` : `await el.click();`;
+      const actionPy = isInput ? `el.send_keys("qa_test_input")` : `el.click()`;
+      const actionSwift = isInput ? `el.tap()\nel.typeText("qa_test_input")` : `el.tap()`;
+
+      const selectorJS = n.name
+        ? `const el = await driver.$('~${n.name}');`
+        : n.label
+          ? `const el = await driver.$('-ios predicate string:label == "${n.label}"');`
+          : `const el = await driver.$('//${n.type}');`;
+
+      const selectorPy = n.name
+        ? `el = driver.find_element(AppiumBy.ACCESSIBILITY_ID, "${n.name}")`
+        : n.label
+          ? `el = driver.find_element(AppiumBy.IOS_PREDICATE, 'label == "${n.label}"')`
+          : `el = driver.find_element(AppiumBy.XPATH, "//${n.type}")`;
+
+      const swiftCollection = {
+        XCUIElementTypeButton: 'buttons',
+        XCUIElementTypeTextField: 'textFields',
+        XCUIElementTypeSecureTextField: 'secureTextFields',
+        XCUIElementTypeSwitch: 'switches',
+        XCUIElementTypeStaticText: 'staticTexts'
+      }[n.type] || 'otherElements';
+
+      const idOrLabel = n.name || n.label || '';
+      const selectorSwift = `let app = XCUIApplication()\nlet el = app.${swiftCollection}["${idOrLabel}"]`;
+
+      const maestroYaml = n.name
+        ? `- tapOn:\n    id: "${n.name}"`
+        : n.label
+          ? `- tapOn: "${n.label}"`
+          : `- tapOn:\n    point: "${Math.round(n.rect.x + n.rect.width/2)},${Math.round(n.rect.y + n.rect.height/2)}"`;
+
+      const snippets = {
+        'appium-js': `// WebdriverIO + Appium XCUITest\n${selectorJS}\nawait el.waitForDisplayed({ timeout: 5000 });\n${actionJS}`,
+        'appium-py': `# Appium Python Client\nfrom appium.webdriver.common.appiumby import AppiumBy\n\n${selectorPy}\n${actionPy}`,
+        'xcuitest': `// Apple Native XCUITest (Swift)\n${selectorSwift}\nXCTAssertTrue(el.waitForExistence(timeout: 5))\n${actionSwift}`,
+        'maestro': `# Maestro Mobile UI Flow\nappId: com.simbridge.demoapp\n---\n${maestroYaml}${isInput ? '\n- inputText: "qa_test_input"' : ''}`
+      };
+
+      codeEl.textContent = snippets[state.snippetTab] || snippets['appium-js'];
+    }
+
+    function copySnippetCode() {
+      const code = document.getElementById('automation-code-block').textContent;
+      copyToClipboard(code, 'Snippet kode automation');
+    }
+
+    // =========================================================================
+    // 9. INTERAKSI SIMULATOR (DEMO & LIVE MACOS BRIDGE API)
+    // =========================================================================
+    async function performTapAtCoordinate(ptX, ptY, hitNode = null) {
+      showTapVisualRipple(ptX, ptY);
+
+      if (state.appMode === 'demo') {
+        if (!hitNode || !hitNode.name) {
+          showToast(`Tap pada (${ptX}, ${ptY}) pt`, 'info');
+          return;
+        }
+        handleDemoInteraction(hitNode.name, 'tap');
+        return;
+      }
+
+      // Live macOS Bridge API
+      try {
+        const sid = await ensureWdaSession();
+        await bridgeFetch(`/session/${sid}/wda/tap/0`, {
+          method: 'POST',
+          body: JSON.stringify({ x: ptX, y: ptY })
+        });
+        showToast(`Tap dikirim ke macOS Simulator (${ptX}, ${ptY})`, 'success');
+        setTimeout(() => refreshSourceTree(), 450);
+      } catch (err) {
+        showToast(`Gagal mengirim tap: ${err.message}`, 'error');
+      }
+    }
+
+    function executeElementTap() {
+      const node = state.flatNodes.find(n => n._uid === state.selectedUid);
+      if (!node) return;
+      const cx = Math.round(node.rect.x + node.rect.width / 2);
+      const cy = Math.round(node.rect.y + node.rect.height / 2);
+      performTapAtCoordinate(cx, cy, node);
+    }
+
+    async function executeElementSendKeys() {
+      const inputEl = document.getElementById('quick-send-keys-input');
+      const text = inputEl.value;
+      if (!text) {
+        showToast('Masukkan teks terlebih dahulu sebelum mengirim', 'warn');
+        return;
+      }
+
+      const node = state.flatNodes.find(n => n._uid === state.selectedUid);
+      if (state.appMode === 'demo') {
+        if (node && node.name) {
+          handleDemoInteraction(node.name, 'keys', text);
+          inputEl.value = '';
+        } else {
+          showToast('Pilih elemen TextField/SearchField terlebih dahulu', 'warn');
+        }
+        return;
+      }
+
+      // Live macOS Bridge API
+      try {
+        const sid = await ensureWdaSession();
+        if (node) {
+          const cx = Math.round(node.rect.x + node.rect.width / 2);
+          const cy = Math.round(node.rect.y + node.rect.height / 2);
+          await bridgeFetch(`/session/${sid}/wda/tap/0`, { method: 'POST', body: JSON.stringify({ x: cx, y: cy }) });
+        }
+        await bridgeFetch(`/session/${sid}/wda/keys`, { method: 'POST', body: JSON.stringify({ value: text.split('') }) });
+        inputEl.value = '';
+        showToast(`Teks "${text}" dikirim ke simulator macOS`, 'success');
+        setTimeout(() => refreshSourceTree(), 500);
+      } catch (err) {
+        showToast(`Gagal mengirim teks: ${err.message}`, 'error');
+      }
+    }
+
+    function handleDemoInteraction(elementId, actionType, textValue = '') {
+      if (actionType === 'keys') {
+        if (elementId === 'input_email') state.demoData.email = textValue;
+        else if (elementId === 'input_password') state.demoData.password = '•'.repeat(Math.max(4, textValue.length));
+        else if (elementId === 'search_products') state.demoData.searchQuery = textValue;
+        showToast(`Send Keys ke #${elementId}: "${textValue}"`, 'success');
+        buildDemoTreeAndHTML();
+        return;
+      }
+
+      // Tap actions pada layar demo
+      switch (elementId) {
+        case 'switch_remember_me':
+          state.demoData.rememberMe = !state.demoData.rememberMe;
+          showToast(`Toggle #switch_remember_me -> ${state.demoData.rememberMe}`, 'info');
+          break;
+        case 'btn_submit_login':
+        case 'btn_sso_apple':
+        case 'btn_sso_google':
+          state.demoData.loginMessage = 'Autentikasi berhasil! Mengalihkan ke Katalog...';
+          buildDemoTreeAndHTML();
+          showToast(`Tap #${elementId} — Login Sukses!`, 'success');
+          setTimeout(() => {
+            state.demoData.loginMessage = '';
+            changeDemoScreen('ecommerce');
+          }, 850);
+          return;
+        case 'chip_cat_all':
+          state.demoData.selectedCategory = 'Semua';
+          break;
+        case 'chip_cat_audio':
+          state.demoData.selectedCategory = 'Audio';
+          break;
+        case 'chip_cat_wearable':
+          state.demoData.selectedCategory = 'Wearable';
+          break;
+        case 'btn_add_cart_airpods':
+        case 'btn_add_cart_watch':
+          state.demoData.cartCount += 1;
+          showToast(`Produk ditambahkan (#${elementId}) • Total: ${state.demoData.cartCount}`, 'success');
+          break;
+        case 'tab_nav_profile':
+          changeDemoScreen('profile');
+          return;
+        case 'tab_nav_home':
+          changeDemoScreen('ecommerce');
+          return;
+        case 'switch_push_notif':
+          state.demoData.pushNotif = !state.demoData.pushNotif;
+          break;
+        case 'switch_biometric_auth':
+          state.demoData.biometricAuth = !state.demoData.biometricAuth;
+          break;
+        case 'btn_env_switcher':
+          state.demoData.environment = state.demoData.environment.includes('Staging')
+            ? 'Production (v2.14.0)'
+            : 'Staging (v2.14.0)';
+          break;
+        case 'btn_logout_account':
+          showToast('Logout berhasil — Kembali ke Layar Login', 'info');
+          changeDemoScreen('login');
+          return;
+        default:
+          showToast(`Tap pada #${elementId}`, 'info');
+      }
+
+      buildDemoTreeAndHTML();
+    }
+
+    // =========================================================================
+    // 10. KONEKSI LIVE MACOS HOST (WDA BRIDGE INTEGRATION + BRIDGE TOKEN)
+    // =========================================================================
+    async function bridgeFetch(path, options = {}) {
+      const base = state.live.baseUrl.replace(/\/+$/, '');
+      if (!base) throw new Error('Bridge URL belum diisi');
+
+      const token = (state.live.token || '').trim();
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(options.headers || {})
+      };
+
+      // Otomatis sisipkan token pada kedua header autentikasi
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+        headers['x-bridge-token'] = token;
+      }
+
+      const res = await fetch(`${base}${path}`, { ...options, headers });
+
+      if (res.status === 401) {
+        state.live.connected = false;
+        setLiveStatus('unauthorized', '401 Unauthorized');
+        updateConnectButtonUI(false);
+        const authBanner = document.getElementById('live-auth-error-banner');
+        if (authBanner) authBanner.classList.remove('hidden');
+        throw new Error('401 Unauthorized — Bridge Token salah atau belum diisi');
+      }
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      return res.json();
+    }
+
+    async function ensureWdaSession() {
+      if (state.live.sessionId) return state.live.sessionId;
+      try {
+        const statusRes = await bridgeFetch('/status');
+        const existingSid = statusRes.sessionId || (statusRes.value && statusRes.value.sessionId);
+        if (existingSid) {
+          state.live.sessionId = existingSid;
+          return existingSid;
+        }
+      } catch {
+        // Lanjut buat session baru
+      }
+
+      const sessionRes = await bridgeFetch('/session', {
+        method: 'POST',
+        body: JSON.stringify({ capabilities: {} })
+      });
+      const newSid = sessionRes.sessionId || (sessionRes.value && sessionRes.value.sessionId);
+      if (!newSid) throw new Error('Gagal mendapatkan sessionId WDA');
+      state.live.sessionId = newSid;
+      return newSid;
+    }
+
+    function toggleLiveConnection() {
+      if (state.live.connected) {
+        disconnectLiveBridge();
+      } else {
+        connectLiveBridge();
+      }
+    }
+
+    function disconnectLiveBridge() {
+      state.live.connected = false;
+      state.live.sessionId = null;
+
+      const imgEl = document.getElementById('live-mjpeg-img');
+      const placeholder = document.getElementById('live-stream-placeholder');
+      imgEl.removeAttribute('src');
+      imgEl.classList.add('hidden');
+      placeholder.classList.remove('hidden');
+
+      setLiveStatus('disconnected', 'Disconnected');
+      updateConnectButtonUI(false);
+      showToast('Koneksi ke macOS Bridge diputus', 'info');
+    }
+
+    function updateConnectButtonUI(isConnected) {
+      const btn = document.getElementById('btn-connect-bridge');
+      const label = document.getElementById('btn-connect-label');
+      if (isConnected) {
+        btn.className = 'bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm';
+        label.textContent = 'Disconnect';
+      } else {
+        btn.className = 'bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm';
+        label.textContent = 'Connect';
+      }
+    }
+
+    async function connectLiveBridge() {
+      saveBridgeCredentials();
+      const urlInput = state.live.baseUrl;
+      const tokenInput = state.live.token;
+
+      if (!urlInput) {
+        showToast('Masukkan Bridge URL terlebih dahulu (contoh: https://xxxx.trycloudflare.com)', 'warn');
+        return;
+      }
+
+      const authBanner = document.getElementById('live-auth-error-banner');
+      if (authBanner) authBanner.classList.add('hidden');
+
+      setLiveStatus('connecting', 'Connecting...');
+      try {
+        // 1. Verifikasi /bridge-health (dengan fallback ke /status)
+        try {
+          await bridgeFetch('/bridge-health');
+        } catch (healthErr) {
+          if (String(healthErr.message).includes('401')) throw healthErr;
+          await bridgeFetch('/status');
+        }
+
+        // 2. Pastikan sessionId WDA aktif
+        await ensureWdaSession();
+
+        // 3. Ambil UI Hierarchy JSON dari endpoint /source?format=json
+        const sourceData = await bridgeFetch('/source?format=json');
+
+        state.live.connected = true;
+        setLiveStatus('connected', 'Connected');
+        updateConnectButtonUI(true);
+
+        // 4. Aktifkan MJPEG Stream pada tag <img> dengan query ?token=
+        const imgEl = document.getElementById('live-mjpeg-img');
+        const placeholder = document.getElementById('live-stream-placeholder');
+        const cleanBase = urlInput.replace(/\/+$/, '');
+        const tokenQuery = tokenInput ? `?token=${encodeURIComponent(tokenInput)}` : '';
+
+        imgEl.onerror = () => {
+          imgEl.classList.add('hidden');
+          placeholder.classList.remove('hidden');
+          if (state.live.connected) {
+            showToast('Aliran MJPEG terputus. Periksa port 9100 atau Bridge Token.', 'warn');
+          }
+        };
+        imgEl.onload = () => {
+          placeholder.classList.add('hidden');
+          imgEl.classList.remove('hidden');
+        };
+        imgEl.src = `${cleanBase}/stream${tokenQuery}`;
+
+        ingestAccessibilityTree(sourceData);
+        showToast('Berhasil terhubung ke macOS iOS Simulator!', 'success');
+      } catch (err) {
+        state.live.connected = false;
+        state.live.sessionId = null;
+        updateConnectButtonUI(false);
+        if (!String(err.message).includes('401')) {
+          setLiveStatus('error', 'Error');
+        }
+        showToast(`Koneksi gagal: ${err.message}`, 'error');
+      }
+    }
+
+    function setLiveStatus(status, text) {
+      const badge = document.getElementById('live-status-badge');
+      const dot = document.getElementById('live-status-dot');
+      const label = document.getElementById('live-status-text');
+      const modeDot = document.getElementById('live-mode-dot');
+      label.textContent = text;
+
+      if (status === 'connected') {
+        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-[11px] font-medium text-emerald-300';
+        dot.className = 'relative w-2 h-2 rounded-full bg-emerald-400 status-pulse';
+        modeDot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+      } else if (status === 'connecting') {
+        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-[11px] font-medium text-amber-300';
+        dot.className = 'relative w-2 h-2 rounded-full bg-amber-400 status-pulse';
+        modeDot.className = 'w-2 h-2 rounded-full bg-amber-400';
+      } else if (status === 'unauthorized') {
+        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-500/50 text-[11px] font-semibold text-rose-300';
+        dot.className = 'relative w-2 h-2 rounded-full bg-rose-500';
+        modeDot.className = 'w-2 h-2 rounded-full bg-rose-500';
+      } else if (status === 'error') {
+        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/40 text-[11px] font-medium text-rose-300';
+        dot.className = 'relative w-2 h-2 rounded-full bg-rose-500';
+        modeDot.className = 'w-2 h-2 rounded-full bg-rose-500';
+      } else {
+        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-[11px] font-medium text-slate-400';
+        dot.className = 'relative w-2 h-2 rounded-full bg-slate-500';
+        modeDot.className = 'w-2 h-2 rounded-full bg-slate-500';
+      }
+    }
+
+    async function refreshSourceTree() {
+      const icon = document.getElementById('refresh-icon');
+      icon.classList.add('animate-spin');
+      setTimeout(() => icon.classList.remove('animate-spin'), 500);
+
+      if (state.appMode === 'demo') {
+        buildDemoTreeAndHTML();
+        showToast('UI Accessibility Tree diperbarui', 'info');
+        return;
+      }
+
+      try {
+        const sourceData = await bridgeFetch('/source?format=json');
+        ingestAccessibilityTree(sourceData);
+        showToast('UI Hierarchy terbaru dimuat dari macOS', 'success');
+      } catch (err) {
+        showToast(`Gagal refresh UI Tree: ${err.message}`, 'error');
+      }
+    }
+
+    async function triggerHomeButton() {
+      if (state.appMode === 'demo') {
+        changeDemoScreen('login');
+        showToast('Tombol Home ditekan (Reset ke Layar Utama)', 'info');
+        return;
+      }
+      try {
+        await bridgeFetch('/wda/homescreen', { method: 'POST' });
+        showToast('Perintah Home Screen dikirim ke Simulator', 'success');
+        setTimeout(() => refreshSourceTree(), 500);
+      } catch (err) {
+        showToast(`Gagal menekan Home: ${err.message}`, 'error');
+      }
+    }
+
+    function downloadSnapshot() {
+      if (!state.rootNode) return;
+      const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(state.rootNode, null, 2));
+      const a = document.createElement('a');
+      a.setAttribute('href', dataStr);
+      a.setAttribute('download', `ios-accessibility-tree-${Date.now()}.json`);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast('Snapshot JSON Accessibility Tree diunduh!', 'success');
+    }
+
+    // =========================================================================
+    // 11. NAVIGATION & TOOLBAR CONTROLS
+    // =========================================================================
+    function switchAppMode(newMode) {
+      state.appMode = newMode;
+      const btnDemo = document.getElementById('btn-mode-demo');
+      const btnLive = document.getElementById('btn-mode-live');
+      const demoBar = document.getElementById('demo-controls-bar');
+      const liveBar = document.getElementById('live-controls-bar');
+      const demoCanvas = document.getElementById('demo-screen-canvas');
+      const liveWrapper = document.getElementById('live-stream-wrapper');
+
+      if (newMode === 'demo') {
+        btnDemo.className = 'px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 bg-cyan-600 text-white shadow-sm';
+        btnLive.className = 'px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 text-slate-400 hover:text-slate-200';
+        demoBar.classList.remove('hidden');
+        liveBar.classList.add('hidden');
+        liveBar.classList.remove('flex');
+        demoCanvas.classList.remove('hidden');
+        liveWrapper.classList.add('hidden');
+        buildDemoTreeAndHTML();
+      } else {
+        btnLive.className = 'px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 bg-cyan-600 text-white shadow-sm';
+        btnDemo.className = 'px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 text-slate-400 hover:text-slate-200';
+        demoBar.classList.add('hidden');
+        liveBar.classList.remove('hidden');
+        liveBar.classList.add('flex');
+        demoCanvas.classList.add('hidden');
+        liveWrapper.classList.remove('hidden');
+      }
+    }
+
+    function setInteractionMode(mode) {
+      state.interactionMode = mode;
+      const btnInspect = document.getElementById('btn-interact-inspect');
+      const btnTap = document.getElementById('btn-interact-tap');
+      const svg = document.getElementById('inspector-svg');
+
+      if (mode === 'inspect') {
+        btnInspect.className = 'px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1.5 bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 transition-all';
+        btnTap.className = 'px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1.5 text-slate-400 hover:text-slate-200 transition-all';
+        svg.classList.remove('cursor-pointer');
+        svg.classList.add('cursor-crosshair');
+      } else {
+        btnTap.className = 'px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 transition-all';
+        btnInspect.className = 'px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1.5 text-slate-400 hover:text-slate-200 transition-all';
+        svg.classList.remove('cursor-crosshair');
+        svg.classList.add('cursor-pointer');
+        state.hoveredUid = null;
+        updateSvgHighlightBoxes();
+      }
+    }
+
+    function toggleAllBoundingBoxes() {
+      state.showAllBoxes = !state.showAllBoxes;
+      const btn = document.getElementById('btn-toggle-boxes');
+      if (state.showAllBoxes) {
+        btn.classList.add('border-cyan-500', 'text-cyan-300', 'bg-cyan-500/15');
+      } else {
+        btn.classList.remove('border-cyan-500', 'text-cyan-300', 'bg-cyan-500/15');
+      }
+      renderSvgOverlay();
+    }
+
+    function changeDemoScreen(screenKey) {
+      state.demoScreen = screenKey;
+      document.getElementById('demo-screen-select').value = screenKey;
+      state.selectedUid = null;
+      buildDemoTreeAndHTML();
+    }
+
+    function changeDeviceProfile(profileKey) {
+      state.deviceKey = profileKey;
+      updateDeviceViewportSize();
+      if (state.appMode === 'demo') buildDemoTreeAndHTML();
+      else renderSvgOverlay();
+    }
+
+    function toggleOrientation() {
+      state.orientation = state.orientation === 'portrait' ? 'landscape' : 'portrait';
+      updateDeviceViewportSize();
+      if (state.appMode === 'demo') buildDemoTreeAndHTML();
+      else renderSvgOverlay();
+    }
+
+    function toggleSetupModal(show) {
+      const modal = document.getElementById('setup-modal');
+      if (show) modal.classList.remove('hidden');
+      else modal.classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 12. INISIALISASI SAAT HALAMAN DIMUAT
+    // =========================================================================
+    window.addEventListener('resize', () => {
+      updateDeviceViewportSize();
+    });
+
+    window.addEventListener('DOMContentLoaded', () => {
+      loadBridgeCredentials();
+      updateDeviceViewportSize();
+      buildDemoTreeAndHTML();
+    });
+  </script>
+</body>
+</html>

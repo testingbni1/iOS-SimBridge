@@ -1,0 +1,14 @@
+{
+  "name": "ios-simbridge-macos-worker",
+  "version": "1.0.0",
+  "description": "macOS WebDriverAgent Proxy & MJPEG Stream Bridge with Token Auth for iOS SimBridge",
+  "main": "bridge.js",
+  "scripts": {
+    "start": "node bridge.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "http-proxy-middleware": "^3.0.0"
+  }
+}
