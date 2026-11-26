@@ -200,8 +200,11 @@
       <div class="flex items-center gap-1.5">
         <select id="device-profile-select" onchange="changeDeviceProfile(this.value)" title="Pilih Profil Perangkat iOS"
           class="bg-ide-card border border-ide-border text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-cyan-500">
-          <option value="iphone16pro">iPhone 16 Pro (393×852 pt)</option>
-          <option value="iphone15">iPhone 15 (393×852 pt)</option>
+          <option value="iphone17promax">iPhone 17 Pro Max (440×956 pt)</option>
+          <option value="iphone17pro">iPhone 17 Pro (402×874 pt)</option>
+          <option value="iphone16pro" selected>iPhone 16 Pro (402×874 pt)</option>
+          <option value="iphone15promax">iPhone 15 Pro Max (430×932 pt)</option>
+          <option value="iphone15">iPhone 15 / 16 (393×852 pt)</option>
           <option value="iphonese">iPhone SE (375×667 pt)</option>
         </select>
         <button onclick="toggleOrientation()" title="Putar Orientasi Layar (Portrait / Landscape)"
@@ -341,12 +344,15 @@
       </div>
 
       <!-- Bottom Coordinate & Resolution Telemetry Bar -->
-      <div class="bg-ide-panel border-t border-ide-border px-3 py-1.5 flex items-center justify-between text-[11px] font-mono text-slate-400 shrink-0">
-        <div class="flex items-center gap-2">
-          <span class="text-cyan-400">●</span>
-          <span id="telemetry-device">iPhone 16 Pro (393×852 pt)</span>
+      <div class="bg-ide-panel border-t border-ide-border px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400 shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="telemetry-status-dot" class="text-cyan-400 shrink-0">●</span>
+          <span id="telemetry-device" class="truncate">iPhone 16 Pro (402×874 pt • Portrait)</span>
+          <span id="telemetry-detected-badge" class="hidden shrink-0 px-1.5 py-0.2 rounded bg-emerald-500/15 border border-emerald-500/35 text-[10px] text-emerald-300">
+            Auto-detected macOS
+          </span>
         </div>
-        <div id="telemetry-coords" class="text-slate-300">X: -- pt, Y: -- pt</div>
+        <div id="telemetry-coords" class="text-slate-300 shrink-0">X: -- pt, Y: -- pt</div>
       </div>
     </section>
 
@@ -703,9 +709,12 @@ cloudflared tunnel --url http://localhost:3001</pre>
     // 1. STATE APLIKASI & KONFIGURASI PERANGKAT
     // =========================================================================
     const DEVICE_PROFILES = {
-      iphone16pro: { name: 'iPhone 16 Pro', width: 393, height: 852, island: 'dynamic' },
-      iphone15:    { name: 'iPhone 15', width: 393, height: 852, island: 'dynamic' },
-      iphonese:    { name: 'iPhone SE', width: 375, height: 667, island: 'classic' }
+      iphone17promax: { name: 'iPhone 17 Pro Max', width: 440, height: 956, island: 'dynamic' },
+      iphone17pro:    { name: 'iPhone 17 Pro',     width: 402, height: 874, island: 'dynamic' },
+      iphone16pro:    { name: 'iPhone 16 Pro',     width: 402, height: 874, island: 'dynamic' },
+      iphone15promax: { name: 'iPhone 15 Pro Max', width: 430, height: 932, island: 'dynamic' },
+      iphone15:       { name: 'iPhone 15 / 16',    width: 393, height: 852, island: 'dynamic' },
+      iphonese:       { name: 'iPhone SE',         width: 375, height: 667, island: 'classic' }
     };
 
     const state = {
@@ -717,60 +726,60 @@ cloudflared tunnel --url http://localhost:3001</pre>
       demoScreen: 'login',        // 'login' | 'ecommerce' | 'profile'
       snippetTab: 'appium-js',
 
-      // State interaktif untuk Mode Simulasi (dapat diubah lewat klik/ketik!)
-      demoData: {
-        email: 'qa.engineer@perusahaan.id',
-        password: '••••••••••••',
-        rememberMe: true,
-        loginMessage: '',
-        searchQuery: '',
-        selectedCategory: 'Semua',
-        cartCount: 2,
-        pushNotif: true,
-        biometricAuth: true,
-        environment: 'Staging (v2.14.0)'
-      },
-
       // Konfigurasi Live macOS Bridge
       live: {
         baseUrl: '',
         token: '',
         sessionId: null,
-        connected: false
+        connected: false,
+        detectedDeviceName: null,
+        detectedOsVersion: null
       },
 
       // Tree & Selection State
       rootNode: null,
       flatNodes: [],
-      expandedUids: new Set(['0', '0.0', '0.0.0', '0.0.0.1']),
+      selectedUid: null,
       hoveredUid: null,
-      selectedUid: null
+      collapsedUids: new Set(),
+
+      // State interaktif untuk layar demo
+      demoFormValues: {
+        email: 'qa.tester@example.com',
+        password: '••••••••',
+        search: '',
+        pushEnabled: true
+      }
     };
 
     // =========================================================================
-    // 2. TOAST NOTIFICATION & CLIPBOARD UTILITIES
+    // 2. UTILITY: TOAST NOTIFICATION & CLIPBOARD
     // =========================================================================
     function showToast(message, type = 'info') {
       const container = document.getElementById('toast-container');
       if (!container) return;
-      const toast = document.createElement('div');
+
       const colors = {
         success: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200',
-        error: 'bg-rose-950/95 border-rose-500/50 text-rose-200',
-        warn: 'bg-amber-950/95 border-amber-500/50 text-amber-200',
-        info: 'bg-slate-900/95 border-cyan-500/40 text-slate-200'
+        error:   'bg-rose-950/95 border-rose-500/50 text-rose-200',
+        warn:    'bg-amber-950/95 border-amber-500/50 text-amber-200',
+        info:    'bg-slate-900/95 border-cyan-500/50 text-cyan-200'
       };
-      toast.className = `pointer-events-auto px-3.5 py-2.5 rounded-xl border shadow-xl text-xs font-medium backdrop-blur-md transition-all duration-300 ${colors[type] || colors.info}`;
+
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto px-3.5 py-2.5 rounded-xl border text-xs font-medium shadow-xl backdrop-blur-md transition-all duration-300 ${colors[type] || colors.info}`;
       toast.textContent = message;
       container.appendChild(toast);
+
       setTimeout(() => {
         toast.style.opacity = '0';
         toast.style.transform = 'translateY(6px)';
-        setTimeout(() => toast.remove(), 300);
+        setTimeout(() => toast.remove(), 280);
       }, 2800);
     }
 
     function copyToClipboard(text, label = 'Teks') {
+      if (!text || text === '-') return;
       const textarea = document.createElement('textarea');
       textarea.value = text;
       textarea.style.position = 'fixed';
@@ -779,50 +788,762 @@ cloudflared tunnel --url http://localhost:3001</pre>
       textarea.select();
       try {
         document.execCommand('copy');
-        showToast(`${label} berhasil disalin ke clipboard!`, 'success');
+        showToast(`${label} berhasil disalin ke clipboard`, 'success');
       } catch {
-        showToast(`Gagal menyalin ${label}`, 'error');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => {
+            showToast(`${label} berhasil disalin ke clipboard`, 'success');
+          });
+        }
+      } finally {
+        document.body.removeChild(textarea);
       }
-      textarea.remove();
     }
 
-    function copyTextById(elId, label = 'Teks') {
-      const el = document.getElementById(elId);
+    function copyTextById(elementId, label) {
+      const el = document.getElementById(elementId);
       if (!el) return;
-      const val = el.textContent.trim();
-      if (!val || val === '-' || val === '(Tidak ada Accessibility ID)') return;
+      let val = el.textContent.trim();
+      if (elementId === 'prop-center-tap') {
+        val = val.replace(/^Center Tap:\s*/i, '');
+      }
       copyToClipboard(val, label);
     }
 
-    function copyCodeBlock(elId) {
-      const el = document.getElementById(elId);
-      if (el) copyToClipboard(el.textContent, 'Kode');
+    function copyCodeBlock(elementId) {
+      const el = document.getElementById(elementId);
+      if (!el) return;
+      copyToClipboard(el.textContent, 'Kode');
     }
 
+    // =========================================================================
+    // 3. DIMENSI PERANGKAT & DETEKSI OTOMATIS SIMULATOR MACOS
+    // =========================================================================
+    function matchPresetFromDeviceName(deviceName) {
+      if (!deviceName) return null;
+      const lower = String(deviceName).toLowerCase();
+      if (lower.includes('17 pro max') || lower.includes('16 pro max')) return 'iphone17promax';
+      if (lower.includes('17 pro') || lower.includes('17')) return 'iphone17pro';
+      if (lower.includes('16 pro')) return 'iphone16pro';
+      if (lower.includes('15 pro max') || lower.includes('16 plus') || lower.includes('15 plus')) return 'iphone15promax';
+      if (lower.includes('15') || lower.includes('16') || lower.includes('14') || lower.includes('13')) return 'iphone15';
+      if (lower.includes('se')) return 'iphonese';
+      return null;
+    }
+
+    function inferDeviceFromDimensions(width, height) {
+      const pW = Math.min(width, height);
+      const pH = Math.max(width, height);
+
+      if (pW === 440 && pH === 956) return { key: 'iphone17promax', label: 'iPhone 17 Pro Max / 16 Pro Max' };
+      if (pW === 430 && pH === 932) return { key: 'iphone15promax', label: 'iPhone 15 Pro Max / 16 Plus' };
+      if (pW === 402 && pH === 874) return { key: 'iphone17pro',    label: 'iPhone 17 Pro / 16 Pro' };
+      if (pW === 393 && pH === 852) return { key: 'iphone15',       label: 'iPhone 16 / 15' };
+      if (pW === 375 && pH === 667) return { key: 'iphonese',       label: 'iPhone SE' };
+      if (pW === 390 && pH === 844) return { key: 'iphone15',       label: 'iPhone 14 / 13' };
+      if (pW === 414 && pH === 896) return { key: 'iphone15promax', label: 'iPhone 11 / XR' };
+      if (pW === 375 && pH === 812) return { key: 'iphone15',       label: 'iPhone 13 mini / X' };
+      return { key: null, label: `iOS Simulator (${pW}×${pH} pt)` };
+    }
+
+    function syncDetectedDeviceUI(width, height) {
+      if (state.appMode !== 'live') return;
+
+      if (width > 0 && height > 0) {
+        state.orientation = width > height ? 'landscape' : 'portrait';
+      }
+
+      const inferred = inferDeviceFromDimensions(width, height);
+      const matchedKey = matchPresetFromDeviceName(state.live.detectedDeviceName) || inferred.key;
+
+      if (matchedKey && DEVICE_PROFILES[matchedKey]) {
+        state.deviceKey = matchedKey;
+        const selectEl = document.getElementById('device-profile-select');
+        if (selectEl) selectEl.value = matchedKey;
+      }
+
+      if (!state.live.detectedDeviceName || /^iphone(\s+simulator)?$/i.test(state.live.detectedDeviceName.trim())) {
+        state.live.detectedDeviceName = inferred.label;
+      }
+    }
+
+    function getLogicalDimensions() {
+      if (state.appMode === 'live' && state.rootNode && state.rootNode.rect && state.rootNode.rect.width > 0 && state.rootNode.rect.height > 0) {
+        return {
+          width: state.rootNode.rect.width,
+          height: state.rootNode.rect.height,
+          profile: DEVICE_PROFILES[state.deviceKey]
+        };
+      }
+      const profile = DEVICE_PROFILES[state.deviceKey] || DEVICE_PROFILES.iphone16pro;
+      if (state.orientation === 'landscape') {
+        return { width: profile.height, height: profile.width, profile };
+      }
+      return { width: profile.width, height: profile.height, profile };
+    }
+
+    function updateDeviceViewportSize() {
+      const { width, height, profile } = getLogicalDimensions();
+      const stage = document.getElementById('simulator-stage');
+      const bezel = document.getElementById('device-bezel');
+      const svg = document.getElementById('inspector-svg');
+
+      const availW = Math.max(260, stage.clientWidth - 40);
+      const availH = Math.max(360, stage.clientHeight - 36);
+      const scale = Math.min(availW / width, availH / height, 0.92);
+
+      const renderW = Math.round(width * scale);
+      const renderH = Math.round(height * scale);
+
+      bezel.style.width = `${renderW + 20}px`;
+      bezel.style.height = `${renderH + 20}px`;
+
+      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+
+      const orientLabel = state.orientation === 'portrait' ? 'Portrait' : 'Landscape';
+      const detectedBadge = document.getElementById('telemetry-detected-badge');
+      const statusDot = document.getElementById('telemetry-status-dot');
+
+      if (state.appMode === 'live' && state.live.connected && state.live.detectedDeviceName) {
+        const osText = state.live.detectedOsVersion ? ` • iOS ${state.live.detectedOsVersion}` : '';
+        document.getElementById('telemetry-device').textContent =
+          `${state.live.detectedDeviceName}${osText} (${width}×${height} pt • ${orientLabel})`;
+        if (detectedBadge) detectedBadge.classList.remove('hidden');
+        if (statusDot) statusDot.className = 'text-emerald-400 shrink-0';
+      } else {
+        document.getElementById('telemetry-device').textContent =
+          `${profile.name} (${width}×${height} pt • ${orientLabel})`;
+        if (detectedBadge) detectedBadge.classList.add('hidden');
+        if (statusDot) statusDot.className = 'text-cyan-400 shrink-0';
+      }
+    }
+
+    // =========================================================================
+    // 4. DEMO SCREEN BUILDER (PRESISI KOORDINAT 1:1 DENGAN SVG OVERLAY)
+    // =========================================================================
+    function buildDemoTreeAndRender() {
+      const { width: W, height: H, profile } = getLogicalDimensions();
+      const padX = Math.round(W * 0.065);
+      const contentW = W - padX * 2;
+      const topSafe = state.orientation === 'portrait' ? 58 : 26;
+
+      let screenNodes = [];
+
+      if (state.demoScreen === 'login') {
+        screenNodes = [
+          {
+            type: 'XCUIElementTypeStaticText',
+            name: 'txt_login_title',
+            label: 'Selamat Datang Kembali',
+            value: 'Selamat Datang Kembali',
+            rect: { x: padX, y: topSafe + 24, width: contentW, height: 32 },
+            renderStyle: 'title'
+          },
+          {
+            type: 'XCUIElementTypeStaticText',
+            name: null,
+            label: 'Masuk untuk melanjutkan pengujian aplikasi',
+            value: 'Masuk untuk melanjutkan pengujian aplikasi',
+            rect: { x: padX, y: topSafe + 60, width: contentW, height: 22 },
+            renderStyle: 'subtitle'
+          },
+          {
+            type: 'XCUIElementTypeTextField',
+            name: 'input_email_address',
+            label: 'Email Address',
+            value: state.demoFormValues.email,
+            rect: { x: padX, y: topSafe + 106, width: contentW, height: 46 },
+            renderStyle: 'input'
+          },
+          {
+            type: 'XCUIElementTypeSecureTextField',
+            name: 'input_password',
+            label: 'Password',
+            value: state.demoFormValues.password,
+            rect: { x: padX, y: topSafe + 166, width: contentW, height: 46 },
+            renderStyle: 'input'
+          },
+          {
+            type: 'XCUIElementTypeButton',
+            name: 'btn_submit_login',
+            label: 'Masuk Sekarang',
+            value: null,
+            rect: { x: padX, y: topSafe + 234, width: contentW, height: 48 },
+            renderStyle: 'primaryBtn'
+          },
+          {
+            type: 'XCUIElementTypeButton',
+            name: 'btn_forgot_password',
+            label: 'Lupa Kata Sandi?',
+            value: null,
+            rect: { x: Math.round(W * 0.25), y: topSafe + 296, width: Math.round(W * 0.5), height: 30 },
+            renderStyle: 'linkBtn'
+          }
+        ];
+      } else if (state.demoScreen === 'ecommerce') {
+        const cardH = 104;
+        const btnW = 108;
+        screenNodes = [
+          {
+            type: 'XCUIElementTypeNavigationBar',
+            name: 'nav_catalog_header',
+            label: 'Katalog Produk',
+            value: null,
+            rect: { x: 0, y: topSafe - 8, width: W, height: 40 },
+            renderStyle: 'navbar'
+          },
+          {
+            type: 'XCUIElementTypeSearchField',
+            name: 'search_product_bar',
+            label: 'Cari produk...',
+            value: state.demoFormValues.search || 'Cari MacBook, iPhone...',
+            rect: { x: padX, y: topSafe + 44, width: contentW, height: 40 },
+            renderStyle: 'input'
+          },
+          {
+            type: 'XCUIElementTypeCell',
+            name: 'card_product_macbook',
+            label: 'MacBook Pro M4 14-inch',
+            value: 'Rp 27.999.000',
+            rect: { x: padX, y: topSafe + 98, width: contentW, height: cardH },
+            renderStyle: 'card',
+            children: [
+              {
+                type: 'XCUIElementTypeButton',
+                name: 'btn_add_cart_macbook',
+                label: '+ Keranjang',
+                value: null,
+                rect: { x: padX + contentW - btnW - 12, y: topSafe + 98 + cardH - 44, width: btnW, height: 32 },
+                renderStyle: 'smallBtn'
+              }
+            ]
+          },
+          {
+            type: 'XCUIElementTypeCell',
+            name: 'card_product_iphone',
+            label: 'iPhone 17 Pro 256GB',
+            value: 'Rp 21.499.000',
+            rect: { x: padX, y: topSafe + 216, width: contentW, height: cardH },
+            renderStyle: 'card',
+            children: [
+              {
+                type: 'XCUIElementTypeButton',
+                name: null,
+                label: '+ Keranjang',
+                value: null,
+                rect: { x: padX + contentW - btnW - 12, y: topSafe + 216 + cardH - 44, width: btnW, height: 32 },
+                renderStyle: 'smallBtn'
+              }
+            ]
+          }
+        ];
+      } else {
+        screenNodes = [
+          {
+            type: 'XCUIElementTypeStaticText',
+            name: 'profile_user_name',
+            label: 'QA Automation Engineer',
+            value: 'qa.tester@example.com',
+            rect: { x: padX, y: topSafe + 24, width: contentW, height: 32 },
+            renderStyle: 'title'
+          },
+          {
+            type: 'XCUIElementTypeSwitch',
+            name: 'switch_push_notification',
+            label: 'Notifikasi Push',
+            value: state.demoFormValues.pushEnabled ? '1' : '0',
+            rect: { x: padX, y: topSafe + 78, width: contentW, height: 48 },
+            renderStyle: 'switchRow'
+          },
+          {
+            type: 'XCUIElementTypeButton',
+            name: 'btn_logout_account',
+            label: 'Keluar Akun',
+            value: null,
+            rect: { x: padX, y: topSafe + 152, width: contentW, height: 48 },
+            renderStyle: 'dangerBtn'
+          }
+        ];
+      }
+
+      const rootTree = {
+        type: 'XCUIElementTypeApplication',
+        name: 'com.example.ShopApp',
+        label: 'ShopApp',
+        value: null,
+        enabled: true,
+        visible: true,
+        rect: { x: 0, y: 0, width: W, height: H },
+        children: screenNodes
+      };
+
+      // Render HTML layer 100% berbasis persentase koordinat iOS Points
+      const canvas = document.getElementById('demo-screen-canvas');
+      const statusH = state.orientation === 'portrait' ? (44 / H) * 100 : (22 / H) * 100;
+      const islandHtml = (profile.island === 'dynamic' && state.orientation === 'portrait')
+        ? `<div class="w-20 h-3.5 bg-black rounded-full"></div>`
+        : `<div class="w-12 h-1.5 bg-slate-800 rounded-full"></div>`;
+
+      let html = `
+        <div class="relative w-full h-full bg-slate-50 text-slate-900 overflow-hidden">
+          <!-- Status Bar (Absolute agar tidak menggeser koordinat Y elemen di bawahnya) -->
+          <div style="position:absolute; left:0; top:0; width:100%; height:${statusH}%;"
+               class="px-4 flex items-center justify-between text-[10px] font-semibold text-slate-800 bg-white/90 border-b border-slate-200/80 z-10">
+            <span>09:41</span>
+            ${islandHtml}
+            <span>5G 100%</span>
+          </div>
+      `;
+
+      function renderNodeHtml(nodes) {
+        (nodes || []).forEach((n) => {
+          const left = (n.rect.x / W) * 100;
+          const top = (n.rect.y / H) * 100;
+          const width = (n.rect.width / W) * 100;
+          const height = (n.rect.height / H) * 100;
+          const pos = `position:absolute; left:${left}%; top:${top}%; width:${width}%; height:${height}%;`;
+
+          switch (n.renderStyle) {
+            case 'title':
+              html += `<div style="${pos}" class="text-sm font-bold text-slate-900 flex items-center truncate">${n.label}</div>`;
+              break;
+            case 'subtitle':
+              html += `<div style="${pos}" class="text-[11px] text-slate-500 flex items-center truncate">${n.label}</div>`;
+              break;
+            case 'input':
+              html += `<div style="${pos}" class="bg-white border border-slate-300 rounded-lg px-2.5 flex items-center text-[11px] text-slate-700 shadow-2xs truncate">${n.value || n.label}</div>`;
+              break;
+            case 'primaryBtn':
+              html += `<div style="${pos}" class="bg-sky-600 text-white rounded-lg text-xs font-semibold flex items-center justify-center shadow-sm">${n.label}</div>`;
+              break;
+            case 'dangerBtn':
+              html += `<div style="${pos}" class="bg-rose-600 text-white rounded-lg text-xs font-semibold flex items-center justify-center shadow-sm">${n.label}</div>`;
+              break;
+            case 'linkBtn':
+              html += `<div style="${pos}" class="text-sky-600 text-[11px] font-medium flex items-center justify-center">${n.label}</div>`;
+              break;
+            case 'smallBtn':
+              html += `<div style="${pos}" class="bg-sky-600 text-white rounded-md text-[10px] font-semibold flex items-center justify-center shadow-2xs z-10">${n.label}</div>`;
+              break;
+            case 'navbar':
+              html += `<div style="${pos}" class="bg-white border-b border-slate-200 flex items-center justify-center text-xs font-bold text-slate-900">${n.label}</div>`;
+              break;
+            case 'card':
+              html += `<div style="${pos}" class="bg-white border border-slate-200 rounded-xl p-2.5 shadow-2xs flex flex-col justify-between">
+                <div class="text-xs font-semibold text-slate-800 truncate">${n.label}</div>
+                <div class="text-[11px] font-bold text-sky-600">${n.value || ''}</div>
+              </div>`;
+              break;
+            case 'switchRow':
+              html += `<div style="${pos}" class="bg-white border border-slate-200 rounded-lg px-3 flex items-center justify-between text-xs">
+                <span class="font-medium text-slate-800">${n.label}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${n.value === '1' ? 'bg-emerald-500 text-white' : 'bg-slate-300 text-slate-700'}">${n.value === '1' ? 'ON' : 'OFF'}</span>
+              </div>`;
+              break;
+          }
+
+          if (n.children && n.children.length) renderNodeHtml(n.children);
+        });
+      }
+
+      renderNodeHtml(screenNodes);
+      html += `</div>`;
+      canvas.innerHTML = html;
+
+      ingestAccessibilityTree(rootTree);
+    }
+
+    // =========================================================================
+    // 5. ACCESSIBILITY TREE INGESTION & RENDERING
+    // =========================================================================
+    function ingestAccessibilityTree(rawJson) {
+      const actualRoot = (rawJson && rawJson.value) ? rawJson.value : rawJson;
+      if (!actualRoot) return;
+
+      const flat = [];
+      let uidCounter = 0;
+
+      function traverse(node, depth = 0, parentUid = null) {
+        const uid = `node_${uidCounter++}`;
+        const rect = node.rect || {
+          x: Number(node.x || 0),
+          y: Number(node.y || 0),
+          width: Number(node.width || 0),
+          height: Number(node.height || 0)
+        };
+
+        const normalized = {
+          uid,
+          parentUid,
+          depth,
+          type: node.type || 'XCUIElementTypeAny',
+          name: node.name || null,
+          label: node.label || null,
+          value: node.value !== undefined && node.value !== null ? String(node.value) : null,
+          enabled: node.enabled !== false,
+          visible: node.visible !== false,
+          rect,
+          children: []
+        };
+
+        flat.push(normalized);
+
+        if (Array.isArray(node.children)) {
+          normalized.children = node.children.map((c) => traverse(c, depth + 1, uid));
+        }
+        return normalized;
+      }
+
+      state.rootNode = traverse(actualRoot);
+      state.flatNodes = flat;
+
+      if (state.appMode === 'live' && state.rootNode && state.rootNode.rect) {
+        syncDetectedDeviceUI(state.rootNode.rect.width, state.rootNode.rect.height);
+      }
+
+      updateDeviceViewportSize();
+      renderAccessibilityTree();
+      renderAllBoundingBoxes();
+
+      // Pertahankan seleksi sebelumnya jika masih ada, atau pilih elemen interaktif pertama
+      const stillExists = flat.find((n) => n.uid === state.selectedUid);
+      if (stillExists) {
+        selectNodeByUid(stillExists.uid, false);
+      } else {
+        const firstInteractive = flat.find((n) => n.depth > 0 && n.name) || flat[1] || flat[0];
+        if (firstInteractive) selectNodeByUid(firstInteractive.uid, false);
+      }
+    }
+
+    function renderAccessibilityTree() {
+      const container = document.getElementById('tree-container');
+      const searchInput = document.getElementById('tree-search-input');
+      const onlyIdCheckbox = document.getElementById('filter-only-id');
+      const query = (searchInput ? searchInput.value : '').trim().toLowerCase();
+      const onlyWithId = onlyIdCheckbox ? onlyIdCheckbox.checked : false;
+
+      // Hitung ID Coverage untuk elemen non-root
+      const leafCandidates = state.flatNodes.filter((n) => n.depth > 0);
+      const withIdCount = leafCandidates.filter((n) => Boolean(n.name)).length;
+      const coverage = leafCandidates.length > 0 ? Math.round((withIdCount / leafCandidates.length) * 100) : 100;
+
+      document.getElementById('tree-node-count').textContent = `${state.flatNodes.length} nodes`;
+      const covBadge = document.getElementById('id-coverage-badge');
+      covBadge.textContent = `ID Coverage: ${coverage}%`;
+      covBadge.className = `font-mono text-[10px] ${coverage >= 80 ? 'text-emerald-400' : 'text-amber-400'}`;
+
+      container.innerHTML = '';
+
+      function isHiddenByCollapsedAncestor(node) {
+        let currParent = node.parentUid;
+        while (currParent) {
+          if (state.collapsedUids.has(currParent)) return true;
+          const pNode = state.flatNodes.find((x) => x.uid === currParent);
+          currParent = pNode ? pNode.parentUid : null;
+        }
+        return false;
+      }
+
+      state.flatNodes.forEach((node) => {
+        if (onlyWithId && !node.name && node.depth > 0) return;
+
+        const searchable = `${node.name || ''} ${node.label || ''} ${node.type || ''}`.toLowerCase();
+        if (query && !searchable.includes(query)) return;
+        if (!query && isHiddenByCollapsedAncestor(node)) return;
+
+        const isSelected = state.selectedUid === node.uid;
+        const hasChildren = node.children && node.children.length > 0;
+        const isCollapsed = state.collapsedUids.has(node.uid);
+
+        const row = document.createElement('div');
+        row.dataset.uid = node.uid;
+        row.className = `px-2 py-1 rounded-md cursor-pointer flex items-center gap-1.5 transition-colors ${
+          isSelected
+            ? 'bg-cyan-500/20 text-white border-l-2 border-cyan-400'
+            : 'hover:bg-ide-hover text-slate-300'
+        }`;
+        row.style.paddingLeft = `${node.depth * 14 + 6}px`;
+
+        const toggleArrow = hasChildren
+          ? `<span onclick="toggleTreeNodeCollapse('${node.uid}', event)" class="w-3.5 text-center text-slate-500 hover:text-slate-200">${isCollapsed ? '▸' : '▾'}</span>`
+          : `<span class="w-3.5"></span>`;
+
+        const shortType = node.type.replace('XCUIElementType', '');
+        const idTag = node.name
+          ? `<span class="text-emerald-400 font-semibold">#${node.name}</span>`
+          : `<span class="text-amber-400/80 text-[10px] italic">(no-id)</span>`;
+        const labelTag = node.label
+          ? `<span class="text-slate-400 truncate">"${node.label}"</span>`
+          : '';
+
+        row.innerHTML = `${toggleArrow}<span class="text-cyan-300/80">&lt;${shortType}&gt;</span> ${idTag} ${labelTag}`;
+        row.addEventListener('click', () => selectNodeByUid(node.uid, false));
+        row.addEventListener('mouseenter', () => hoverNodeByUid(node.uid));
+        row.addEventListener('mouseleave', () => hoverNodeByUid(null));
+
+        container.appendChild(row);
+      });
+    }
+
+    function toggleTreeNodeCollapse(uid, event) {
+      if (event) event.stopPropagation();
+      if (state.collapsedUids.has(uid)) {
+        state.collapsedUids.delete(uid);
+      } else {
+        state.collapsedUids.add(uid);
+      }
+      renderAccessibilityTree();
+    }
+
+    function expandAllTreeNodes(expand) {
+      if (expand) {
+        state.collapsedUids.clear();
+      } else {
+        state.flatNodes.forEach((n) => {
+          if (n.depth > 0 && n.children && n.children.length > 0) {
+            state.collapsedUids.add(n.uid);
+          }
+        });
+      }
+      renderAccessibilityTree();
+    }
+
+    // =========================================================================
+    // 6. SVG OVERLAY, HIT-TESTING & SELECTION SYNC
+    // =========================================================================
+    function renderAllBoundingBoxes() {
+      const group = document.getElementById('svg-all-boxes');
+      if (!group) return;
+      group.innerHTML = '';
+      if (!state.showAllBoxes) return;
+
+      state.flatNodes.forEach((node) => {
+        if (node.depth === 0 || !node.rect) return;
+        const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        r.setAttribute('x', node.rect.x);
+        r.setAttribute('y', node.rect.y);
+        r.setAttribute('width', node.rect.width);
+        r.setAttribute('height', node.rect.height);
+        r.setAttribute('fill', 'none');
+        r.setAttribute('stroke', node.name ? 'rgba(16, 185, 129, 0.45)' : 'rgba(245, 158, 11, 0.45)');
+        r.setAttribute('stroke-width', '1');
+        group.appendChild(r);
+      });
+    }
+
+    function updateOverlayRects() {
+      const hoverGroup = document.getElementById('svg-hover-group');
+      const hoverRect = document.getElementById('svg-hover-rect');
+      const selGroup = document.getElementById('svg-selected-group');
+      const selRect = document.getElementById('svg-selected-rect');
+
+      const hovered = state.flatNodes.find((n) => n.uid === state.hoveredUid);
+      if (hovered && hovered.rect) {
+        hoverRect.setAttribute('x', hovered.rect.x);
+        hoverRect.setAttribute('y', hovered.rect.y);
+        hoverRect.setAttribute('width', hovered.rect.width);
+        hoverRect.setAttribute('height', hovered.rect.height);
+        hoverGroup.classList.remove('hidden');
+      } else {
+        hoverGroup.classList.add('hidden');
+      }
+
+      const selected = state.flatNodes.find((n) => n.uid === state.selectedUid);
+      if (selected && selected.rect) {
+        selRect.setAttribute('x', selected.rect.x);
+        selRect.setAttribute('y', selected.rect.y);
+        selRect.setAttribute('width', selected.rect.width);
+        selRect.setAttribute('height', selected.rect.height);
+        selGroup.classList.remove('hidden');
+      } else {
+        selGroup.classList.add('hidden');
+      }
+    }
+
+    function findDeepestNodeAt(ptX, ptY) {
+      let best = null;
+      let smallestArea = Infinity;
+
+      state.flatNodes.forEach((node) => {
+        if (node.depth === 0 || !node.rect) return;
+        const { x, y, width, height } = node.rect;
+        if (ptX >= x && ptX <= x + width && ptY >= y && ptY <= y + height) {
+          const area = width * height;
+          if (area <= smallestArea) {
+            smallestArea = area;
+            best = node;
+          }
+        }
+      });
+      return best;
+    }
+
+    function hoverNodeByUid(uid) {
+      state.hoveredUid = uid;
+      updateOverlayRects();
+    }
+
+    function selectNodeByUid(uid, scrollTree = true) {
+      state.selectedUid = uid;
+      updateOverlayRects();
+      renderAccessibilityTree();
+
+      const node = state.flatNodes.find((n) => n.uid === uid);
+      if (node) {
+        updateInspectorPanel(node);
+        if (scrollTree) {
+          const rowEl = document.querySelector(`#tree-container [data-uid="${uid}"]`);
+          if (rowEl) rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      }
+    }
+
+    // =========================================================================
+    // 7. ELEMENT INSPECTOR & AUTOMATION LOCATOR / CODE GENERATOR
+    // =========================================================================
+    function updateInspectorPanel(node) {
+      document.getElementById('inspector-empty-state').classList.add('hidden');
+      document.getElementById('inspector-active-content').classList.remove('hidden');
+
+      const shortType = node.type.replace('XCUIElementType', '');
+      document.getElementById('selected-type-pill').textContent = shortType;
+
+      const cx = Math.round(node.rect.x + node.rect.width / 2);
+      const cy = Math.round(node.rect.y + node.rect.height / 2);
+
+      document.getElementById('prop-center-tap').textContent = `Center Tap: (${cx}, ${cy})`;
+      document.getElementById('prop-name').textContent = node.name || '(Tidak ada Accessibility ID)';
+      document.getElementById('prop-name').className = node.name
+        ? 'font-mono font-semibold text-emerald-400 truncate'
+        : 'font-mono italic text-amber-400 truncate';
+      document.getElementById('prop-type').textContent = node.type;
+      document.getElementById('prop-label').textContent = node.label || '-';
+      document.getElementById('prop-value').textContent = node.value || '-';
+      document.getElementById('prop-enabled').textContent = `enabled: ${node.enabled}`;
+      document.getElementById('prop-visible').textContent = `visible: ${node.visible}`;
+      document.getElementById('prop-rect').textContent = `x: ${node.rect.x}, y: ${node.rect.y}, w: ${node.rect.width}, h: ${node.rect.height}`;
+
+      // Status Banner Accessibility ID
+      const banner = document.getElementById('id-status-banner');
+      if (node.name) {
+        banner.className = 'rounded-xl px-3 py-2.5 border text-xs flex items-start gap-2.5 bg-emerald-500/10 border-emerald-500/30 text-emerald-200';
+        banner.innerHTML = `<span class="text-emerald-400 font-bold">✓</span><div><p class="font-semibold text-emerald-300">Accessibility ID Ditemukan</p><p class="text-[11px] text-emerald-200/80 mt-0.5">Gunakan locator <code class="font-mono text-white">~${node.name}</code> untuk eksekusi test paling stabil.</p></div>`;
+      } else {
+        banner.className = 'rounded-xl px-3 py-2.5 border text-xs flex items-start gap-2.5 bg-amber-500/10 border-amber-500/30 text-amber-200';
+        banner.innerHTML = `<span class="text-amber-400 font-bold">⚠</span><div><p class="font-semibold text-amber-300">Belum Memiliki Accessibility ID</p><p class="text-[11px] text-amber-200/80 mt-0.5">Elemen tidak memiliki <code class="font-mono text-white">name</code>. Gunakan iOS Predicate String di bawah sebagai alternatif.</p></div>`;
+      }
+
+      // Generate Locator List
+      const escapedLabel = (node.label || '').replace(/"/g, '\\"');
+      const locators = [];
+
+      if (node.name) {
+        locators.push({
+          title: 'Accessibility ID (Prioritas Utama)',
+          badge: 'Recommended',
+          value: `~${node.name}`
+        });
+      }
+      if (node.label) {
+        locators.push({
+          title: 'iOS Predicate String',
+          badge: 'Native Fast',
+          value: `type == "${node.type}" AND label == "${escapedLabel}"`
+        });
+      }
+      locators.push({
+        title: 'XPath Fallback',
+        badge: 'Fallback',
+        value: node.name
+          ? `//${node.type}[@name="${node.name}"]`
+          : node.label
+          ? `//${node.type}[@label="${escapedLabel}"]`
+          : `//${node.type}`
+      });
+
+      const listContainer = document.getElementById('locators-list');
+      listContainer.innerHTML = locators.map((loc, idx) => `
+        <div class="bg-ide-panel border border-ide-border rounded-xl p-2.5 space-y-1">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-medium text-slate-300">${loc.title}</span>
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300">${loc.badge}</span>
+              <button onclick="copyToClipboard(document.getElementById('loc-val-${idx}').textContent, '${loc.title}')"
+                class="text-[10px] px-2 py-0.5 rounded bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-300 font-medium">Salin</button>
+            </div>
+          </div>
+          <code id="loc-val-${idx}" class="block font-mono text-[11px] text-amber-300 break-all">${loc.value}</code>
+        </div>
+      `).join('');
+
+      renderSnippetCode(node);
+    }
+
+    function setSnippetTab(tab) {
+      state.snippetTab = tab;
+      document.querySelectorAll('.snippet-tab').forEach((btn) => {
+        const isActive = btn.dataset.tab === tab;
+        btn.className = `snippet-tab px-2 py-1 rounded text-[11px] font-medium ${
+          isActive ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+        }`;
+      });
+      const node = state.flatNodes.find((n) => n.uid === state.selectedUid);
+      if (node) renderSnippetCode(node);
+    }
+
+    function renderSnippetCode(node) {
+      const id = node.name;
+      const label = (node.label || '').replace(/"/g, '\\"');
+      const type = node.type;
+      const codeEl = document.getElementById('automation-code-block');
+
+      if (state.snippetTab === 'appium-js') {
+        codeEl.textContent = id
+          ? `// WebdriverIO / Appium JS\nconst el = await $('~${id}');\nawait el.waitForDisplayed({ timeout: 5000 });\nawait el.click();`
+          : `// WebdriverIO / Appium JS (Predicate)\nconst el = await $('-ios predicate string:type == "${type}" AND label == "${label}"');\nawait el.click();`;
+      } else if (state.snippetTab === 'appium-py') {
+        codeEl.textContent = id
+          ? `# Appium Python Client\nfrom appium.webdriver.common.appiumby import AppiumBy\n\nel = driver.find_element(AppiumBy.ACCESSIBILITY_ID, "${id}")\nel.click()`
+          : `# Appium Python Client (iOS Predicate)\nfrom appium.webdriver.common.appiumby import AppiumBy\n\nel = driver.find_element(AppiumBy.IOS_PREDICATE, 'type == "${type}" AND label == "${label}"')\nel.click()`;
+      } else if (state.snippetTab === 'xcuitest') {
+        codeEl.textContent = id
+          ? `// Native Apple XCUITest (Swift)\nlet element = app.descendants(matching: .any)["${id}"]\nXCTAssertTrue(element.waitForExistence(timeout: 5))\nelement.tap()`
+          : `// Native Apple XCUITest (Swift)\nlet element = app.staticTexts["${label}"]\nelement.tap()`;
+      } else {
+        codeEl.textContent = id
+          ? `# Maestro Mobile UI Test\nappId: com.example.ShopApp\n---\n- tapOn:\n    id: "${id}"`
+          : `# Maestro Mobile UI Test\nappId: com.example.ShopApp\n---\n- tapOn: "${label}"`;
+      }
+    }
+
+    function copySnippetCode() {
+      const code = document.getElementById('automation-code-block').textContent;
+      copyToClipboard(code, 'Snippet Automation');
+    }
+
+    // =========================================================================
+    // 8. LIVE MACOS BRIDGE CONNECTION & INTERAKSI SIMULATOR
+    // =========================================================================
     function saveBridgeCredentials() {
       const urlVal = document.getElementById('input-bridge-url').value.trim();
       const tokenVal = document.getElementById('input-bridge-token').value.trim();
       state.live.baseUrl = urlVal;
       state.live.token = tokenVal;
       try {
-        localStorage.setItem('simbridge_url', urlVal);
-        localStorage.setItem('simbridge_token', tokenVal);
-      } catch {
-        // Abaikan jika storage dibatasi
-      }
+        localStorage.setItem('ios_simbridge_url', urlVal);
+        localStorage.setItem('ios_simbridge_token', tokenVal);
+      } catch {}
     }
 
     function loadBridgeCredentials() {
       try {
-        const savedUrl = localStorage.getItem('simbridge_url') || '';
-        const savedToken = localStorage.getItem('simbridge_token') || '';
-        document.getElementById('input-bridge-url').value = savedUrl;
-        document.getElementById('input-bridge-token').value = savedToken;
+        const savedUrl = localStorage.getItem('ios_simbridge_url') || '';
+        const savedToken = localStorage.getItem('ios_simbridge_token') || '';
         state.live.baseUrl = savedUrl;
         state.live.token = savedToken;
-      } catch {
-        // Abaikan jika storage dibatasi
-      }
+        document.getElementById('input-bridge-url').value = savedUrl;
+        document.getElementById('input-bridge-token').value = savedToken;
+      } catch {}
     }
 
     function toggleTokenVisibility() {
@@ -840,1221 +1561,25 @@ cloudflared tunnel --url http://localhost:3001</pre>
       }
     }
 
-    // =========================================================================
-    // 3. DIMENSI PERANGKAT & SKALA KOORDINAT IOS POINTS
-    // =========================================================================
-    function getLogicalDimensions() {
-      // Pada Live Mode, gunakan dimensi root node asli dari WDA jika tersedia
-      if (state.appMode === 'live' && state.rootNode && state.rootNode.rect && state.rootNode.rect.width > 0 && state.rootNode.rect.height > 0) {
-        return {
-          width: state.rootNode.rect.width,
-          height: state.rootNode.rect.height,
-          profile: DEVICE_PROFILES[state.deviceKey]
-        };
-      }
-      const profile = DEVICE_PROFILES[state.deviceKey];
-      if (state.orientation === 'landscape') {
-        return { width: profile.height, height: profile.width, profile };
-      }
-      return { width: profile.width, height: profile.height, profile };
-    }
+    function setLiveStatus(status, label) {
+      const dot = document.getElementById('live-status-dot');
+      const text = document.getElementById('live-status-text');
+      const badge = document.getElementById('live-status-badge');
 
-    function updateDeviceViewportSize() {
-      const { width, height, profile } = getLogicalDimensions();
-      const stage = document.getElementById('simulator-stage');
-      const bezel = document.getElementById('device-bezel');
-      const svg = document.getElementById('inspector-svg');
-
-      // Hitung ukuran visual optimal agar muat rapi di stage tanpa terpotong
-      const availW = Math.max(260, stage.clientWidth - 40);
-      const availH = Math.max(360, stage.clientHeight - 36);
-      const scale = Math.min(availW / width, availH / height, 0.92);
-
-      const renderW = Math.round(width * scale);
-      const renderH = Math.round(height * scale);
-
-      bezel.style.width = `${renderW + 20}px`;
-      bezel.style.height = `${renderH + 20}px`;
-
-      // Set SVG viewBox sama persis dengan dimensi iOS Points
-      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-
-      document.getElementById('telemetry-device').textContent =
-        `${profile.name} (${width}×${height} pt • ${state.orientation === 'portrait' ? 'Portrait' : 'Landscape'})`;
-    }
-
-    // =========================================================================
-    // 4. GENERATOR UI & ACCESSIBILITY TREE UNTUK MODE SIMULASI (DEMO)
-    // =========================================================================
-    function buildDemoTreeAndHTML() {
-      const { width, height, profile } = getLogicalDimensions();
-      const pad = 20;
-      const contentW = width - pad * 2;
-      const topSafe = state.orientation === 'portrait' ? (profile.island === 'dynamic' ? 54 : 28) : 20;
-
-      // Helper untuk membuat node WDA standar
-      const node = (type, name, label, value, rect, children = [], enabled = true) => ({
-        type, name, label, value, enabled, visible: true, rect, children
-      });
-
-      // Konversi koordinat iOS Points ke persentase relatif terhadap layar penuh
-      // agar selalu sejajar 1:1 dengan SVG viewBox di semua ukuran browser
-      const pctStyle = (r) =>
-        `position:absolute; left:${(r.x / width) * 100}%; top:${(r.y / height) * 100}%; width:${(r.width / width) * 100}%; height:${(r.height / height) * 100}%;`;
-
-      let screenNodes = [];
-      let screenHTML = '';
-
-      // Status Bar iOS (menggunakan position:absolute agar tidak menggeser elemen di bawahnya)
-      const rStatusBar = { x: 0, y: 0, width, height: topSafe };
-      const statusBar = node(
-        'XCUIElementTypeStatusBar',
-        'status_bar_ios',
-        'Status Bar',
-        '19:46',
-        rStatusBar,
-        [
-          node('XCUIElementTypeStaticText', 'status_time', '19:46', '19:46', { x: 24, y: 14, width: 48, height: 18 }),
-          node('XCUIElementTypeStaticText', 'status_battery', '100% Baterai', '100%', { x: width - 74, y: 14, width: 52, height: 18 })
-        ]
-      );
-
-      const dynamicIslandHTML = (state.orientation === 'portrait' && profile.island === 'dynamic')
-        ? `<div class="absolute top-2 left-1/2 -translate-x-1/2 w-20 h-5 bg-black rounded-full z-10 flex items-center justify-end px-2 border border-slate-800/80">
-             <span class="w-1.5 h-1.5 rounded-full bg-indigo-950 border border-indigo-700/50"></span>
-           </div>`
-        : '';
-
-      const statusBarHTML = `
-        <div style="${pctStyle(rStatusBar)}" class="px-5 flex items-center justify-between text-[10px] font-semibold text-white">
-          <span>19:46</span>
-          ${dynamicIslandHTML}
-          <div class="flex items-center gap-1 text-[9px]">
-            <span>5G</span>
-            <span class="px-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">100%</span>
-          </div>
-        </div>
-      `;
-
-      // -----------------------------------------------------------------------
-      // LAYAR 1: LOGIN APLIKASI
-      // -----------------------------------------------------------------------
-      if (state.demoScreen === 'login') {
-        const yHeader = topSafe + 18;
-        const yEmail = yHeader + 92;
-        const yPass = yEmail + 74;
-        const yRemember = yPass + 68;
-        const yLoginBtn = yRemember + 44;
-        const yAppleBtn = yLoginBtn + 64;
-        const yGoogleBtn = yAppleBtn + 52;
-
-        const rLogo = { x: pad, y: yHeader, width: 48, height: 48 };
-        const rTitle = { x: pad, y: yHeader + 56, width: contentW, height: 28 };
-        const rEmail = { x: pad, y: yEmail, width: contentW, height: 52 };
-        const rPass = { x: pad, y: yPass, width: contentW, height: 52 };
-        const rSwitch = { x: pad, y: yRemember, width: 175, height: 32 };
-        const rForgot = { x: width - pad - 110, y: yRemember, width: 110, height: 32 };
-        const rLoginBtn = { x: pad, y: yLoginBtn, width: contentW, height: 48 };
-        const rAppleBtn = { x: pad, y: yAppleBtn, width: contentW, height: 42 };
-        const rGoogleBtn = { x: pad, y: yGoogleBtn, width: contentW, height: 42 };
-
-        screenNodes = [
-          node('XCUIElementTypeImage', 'img_brand_logo', 'Logo Aplikasi FinTech', null, rLogo),
-          node('XCUIElementTypeStaticText', 'lbl_welcome_title', 'Masuk ke Akun Anda', 'Masuk ke Akun Anda', rTitle),
-          node('XCUIElementTypeTextField', 'input_email', 'Alamat Email', state.demoData.email, rEmail),
-          node('XCUIElementTypeSecureTextField', 'input_password', 'Kata Sandi', state.demoData.password, rPass),
-          node('XCUIElementTypeSwitch', 'switch_remember_me', 'Ingat Sesi Saya', state.demoData.rememberMe ? '1' : '0', rSwitch),
-          node('XCUIElementTypeButton', null, 'Lupa Sandi?', null, rForgot),
-          node('XCUIElementTypeButton', 'btn_submit_login', 'Masuk Sekarang', null, rLoginBtn),
-          node('XCUIElementTypeButton', 'btn_sso_apple', 'Lanjutkan dengan Apple', null, rAppleBtn),
-          node('XCUIElementTypeButton', 'btn_sso_google', 'Lanjutkan dengan Google', null, rGoogleBtn)
-        ];
-
-        screenHTML = `
-          <div class="w-full h-full bg-gradient-to-b from-[#0b1221] via-[#0f172a] to-[#090e1a] text-white relative">
-            ${statusBarHTML}
-            <div style="${pctStyle(rLogo)}"
-                 class="rounded-2xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center font-bold text-base shadow-lg">
-              SB
-            </div>
-            <div style="${pctStyle(rTitle)}"
-                 class="text-base font-bold tracking-tight text-white flex items-center">
-              Masuk ke Akun Anda
-            </div>
-
-            <!-- Email Field -->
-            <div style="${pctStyle(rEmail)}"
-                 class="bg-slate-900/90 border border-slate-700/80 rounded-xl px-3 flex flex-col justify-center">
-              <span class="text-[8px] uppercase tracking-wider text-cyan-400 font-semibold">Email Perusahaan</span>
-              <span class="text-[11px] font-mono text-slate-100 truncate">${escapeHtml(state.demoData.email || 'Masukkan email...')}</span>
-            </div>
-
-            <!-- Password Field -->
-            <div style="${pctStyle(rPass)}"
-                 class="bg-slate-900/90 border border-slate-700/80 rounded-xl px-3 flex flex-col justify-center">
-              <span class="text-[8px] uppercase tracking-wider text-slate-400 font-semibold">Kata Sandi</span>
-              <span class="text-[11px] font-mono text-slate-100 truncate">${escapeHtml(state.demoData.password || '••••••••')}</span>
-            </div>
-
-            <!-- Remember Me Switch -->
-            <div style="${pctStyle(rSwitch)}"
-                 class="flex items-center gap-2">
-              <div class="w-8 h-4 rounded-full p-0.5 transition-colors shrink-0 ${state.demoData.rememberMe ? 'bg-emerald-500' : 'bg-slate-700'}">
-                <div class="w-3 h-3 rounded-full bg-white transition-transform ${state.demoData.rememberMe ? 'translate-x-4' : 'translate-x-0'}"></div>
-              </div>
-              <span class="text-[10px] text-slate-300 truncate">Ingat Sesi Saya</span>
-            </div>
-
-            <!-- Forgot Password (No ID) -->
-            <div style="${pctStyle(rForgot)}"
-                 class="flex items-center justify-end text-[10px] text-cyan-400 font-medium">
-              Lupa Sandi?
-            </div>
-
-            <!-- Primary Login Button -->
-            <div style="${pctStyle(rLoginBtn)}"
-                 class="rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 flex items-center justify-center font-semibold text-xs text-white shadow-lg shadow-cyan-500/25">
-              Masuk Sekarang
-            </div>
-
-            <!-- SSO Apple -->
-            <div style="${pctStyle(rAppleBtn)}"
-                 class="rounded-xl bg-white text-slate-950 flex items-center justify-center gap-1.5 font-semibold text-[11px]">
-              <span></span><span>Lanjutkan dengan Apple</span>
-            </div>
-
-            <!-- SSO Google -->
-            <div style="${pctStyle(rGoogleBtn)}"
-                 class="rounded-xl bg-slate-800/90 border border-slate-700 text-slate-200 flex items-center justify-center gap-1.5 font-medium text-[11px]">
-              <span class="text-cyan-400 font-bold">G</span><span>Lanjutkan dengan Google</span>
-            </div>
-
-            ${state.demoData.loginMessage ? `
-              <div style="position:absolute; left:${(pad / width) * 100}%; bottom:3%; width:${(contentW / width) * 100}%;"
-                   class="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] text-center">
-                ${escapeHtml(state.demoData.loginMessage)}
-              </div>` : ''}
-          </div>
-        `;
-      }
-
-      // -----------------------------------------------------------------------
-      // LAYAR 2: KATALOG E-COMMERCE
-      // -----------------------------------------------------------------------
-      else if (state.demoScreen === 'ecommerce') {
-        const ySearch = topSafe + 12;
-        const yBanner = ySearch + 52;
-        const yCats = yBanner + 94;
-        const yProd1 = yCats + 44;
-        const yProd2 = yProd1 + 106;
-        const yTabBar = height - 64;
-
-        const rSearch = { x: pad, y: ySearch, width: contentW - 50, height: 40 };
-        const rCartTop = { x: width - pad - 40, y: ySearch, width: 40, height: 40 };
-        const rBanner = { x: pad, y: yBanner, width: contentW, height: 82 };
-        const rCat1 = { x: pad, y: yCats, width: 84, height: 32 };
-        const rCat2 = { x: pad + 92, y: yCats, width: 84, height: 32 };
-        const rCat3 = { x: pad + 184, y: yCats, width: 96, height: 32 };
-
-        const rCard1 = { x: pad, y: yProd1, width: contentW, height: 94 };
-        const rAdd1 = { x: width - pad - 88, y: yProd1 + 52, width: 76, height: 30 };
-
-        const rCard2 = { x: pad, y: yProd2, width: contentW, height: 94 };
-        const rAdd2 = { x: width - pad - 88, y: yProd2 + 52, width: 76, height: 30 };
-
-        const rTabBar = { x: 0, y: yTabBar, width, height: 64 };
-        const rTabHome = { x: pad, y: yTabBar + 8, width: 95, height: 44 };
-        const rTabCart = { x: width / 2 - 48, y: yTabBar + 8, width: 96, height: 44 };
-        const rTabProfile = { x: width - pad - 95, y: yTabBar + 8, width: 95, height: 44 };
-
-        screenNodes = [
-          node('XCUIElementTypeSearchField', 'search_products', 'Cari Produk Elektronik', state.demoData.searchQuery || 'Cari iPhone, MacBook...', rSearch),
-          node('XCUIElementTypeButton', 'btn_header_cart', `Keranjang (${state.demoData.cartCount})`, `${state.demoData.cartCount}`, rCartTop),
-          node('XCUIElementTypeOther', 'banner_flash_sale', 'Promo Flash Sale 50%', null, rBanner),
-          node('XCUIElementTypeButton', 'chip_cat_all', 'Semua', null, rCat1),
-          node('XCUIElementTypeButton', 'chip_cat_audio', 'Audio', null, rCat2),
-          node('XCUIElementTypeButton', 'chip_cat_wearable', 'Wearable', null, rCat3),
-          node('XCUIElementTypeCell', 'card_product_airpods', 'AirPods Pro Gen 2', 'Rp 3.499.000', rCard1, [
-            node('XCUIElementTypeButton', 'btn_add_cart_airpods', '+ Keranjang', null, rAdd1)
-          ]),
-          node('XCUIElementTypeCell', 'card_product_watch', 'Apple Watch Ultra 2', 'Rp 12.999.000', rCard2, [
-            node('XCUIElementTypeButton', 'btn_add_cart_watch', '+ Keranjang', null, rAdd2)
-          ]),
-          node('XCUIElementTypeButton', 'tab_nav_home', 'Beranda', null, rTabHome),
-          node('XCUIElementTypeButton', 'tab_nav_cart', `Keranjang (${state.demoData.cartCount})`, `${state.demoData.cartCount}`, rTabCart),
-          node('XCUIElementTypeButton', 'tab_nav_profile', 'Profil', null, rTabProfile)
-        ];
-
-        screenHTML = `
-          <div class="w-full h-full bg-[#090f1d] text-white relative">
-            ${statusBarHTML}
-
-            <!-- Search Bar -->
-            <div style="${pctStyle(rSearch)}"
-                 class="bg-slate-900 border border-slate-700/80 rounded-xl px-2.5 flex items-center gap-1.5 text-[11px] text-slate-400">
-              <span>🔍</span>
-              <span class="truncate text-slate-200">${escapeHtml(state.demoData.searchQuery || 'Cari iPhone, MacBook...')}</span>
-            </div>
-
-            <!-- Cart Badge Button -->
-            <div style="${pctStyle(rCartTop)}"
-                 class="bg-slate-900 border border-slate-700 rounded-xl flex items-center justify-center relative">
-              <span class="text-xs">🛒</span>
-              <span class="absolute -top-1 -right-1 px-1 rounded-full bg-emerald-500 text-slate-950 font-bold text-[9px]">
-                ${state.demoData.cartCount}
-              </span>
-            </div>
-
-            <!-- Promo Banner -->
-            <div style="${pctStyle(rBanner)}"
-                 class="rounded-2xl bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-600 px-3 flex flex-col justify-center">
-              <span class="text-[9px] font-bold uppercase tracking-wider text-cyan-200">Flash Sale Hari Ini</span>
-              <span class="text-xs font-bold text-white mt-0.5 truncate">Diskon Aksesoris Apple s/d 50%</span>
-            </div>
-
-            <!-- Category Pills -->
-            ${[
-              { r: rCat1, name: 'Semua' },
-              { r: rCat2, name: 'Audio' },
-              { r: rCat3, name: 'Wearable' }
-            ].map(c => {
-              const active = state.demoData.selectedCategory === c.name;
-              return `<div style="${pctStyle(c.r)}"
-                           class="rounded-full text-[10px] font-medium flex items-center justify-center ${active ? 'bg-cyan-500 text-slate-950 font-semibold' : 'bg-slate-900 border border-slate-800 text-slate-300'}">
-                        ${c.name}
-                      </div>`;
-            }).join('')}
-
-            <!-- Product Card 1 -->
-            <div style="${pctStyle(rCard1)}"
-                 class="rounded-2xl bg-slate-900/90 border border-slate-800 px-2.5 flex items-center gap-2.5">
-              <div class="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center text-lg shrink-0">🎧</div>
-              <div class="min-w-0 flex-1">
-                <p class="text-[11px] font-bold text-white truncate">AirPods Pro Gen 2</p>
-                <p class="text-[10px] text-cyan-400 font-mono">Rp 3.499.000</p>
-              </div>
-            </div>
-            <div style="${pctStyle(rAdd1)}"
-                 class="rounded-lg bg-emerald-600 text-white text-[9px] font-semibold flex items-center justify-center">
-              + Keranjang
-            </div>
-
-            <!-- Product Card 2 -->
-            <div style="${pctStyle(rCard2)}"
-                 class="rounded-2xl bg-slate-900/90 border border-slate-800 px-2.5 flex items-center gap-2.5">
-              <div class="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center text-lg shrink-0">⌚</div>
-              <div class="min-w-0 flex-1">
-                <p class="text-[11px] font-bold text-white truncate">Apple Watch Ultra 2</p>
-                <p class="text-[10px] text-cyan-400 font-mono">Rp 12.999.000</p>
-              </div>
-            </div>
-            <div style="${pctStyle(rAdd2)}"
-                 class="rounded-lg bg-emerald-600 text-white text-[9px] font-semibold flex items-center justify-center">
-              + Keranjang
-            </div>
-
-            <!-- Bottom Tab Bar -->
-            <div style="${pctStyle(rTabBar)}" class="bg-slate-950/95 border-t border-slate-800"></div>
-            <div style="${pctStyle(rTabHome)}"
-                 class="flex flex-col items-center justify-center text-cyan-400 text-[9px] font-semibold">
-              <span>🏠</span><span>Beranda</span>
-            </div>
-            <div style="${pctStyle(rTabCart)}"
-                 class="flex flex-col items-center justify-center text-slate-400 text-[9px]">
-              <span>🛍️</span><span>Keranjang (${state.demoData.cartCount})</span>
-            </div>
-            <div style="${pctStyle(rTabProfile)}"
-                 class="flex flex-col items-center justify-center text-slate-400 text-[9px]">
-              <span>👤</span><span>Profil</span>
-            </div>
-          </div>
-        `;
-      }
-
-      // -----------------------------------------------------------------------
-      // LAYAR 3: PROFIL & PENGATURAN QA
-      // -----------------------------------------------------------------------
-      else {
-        const yCard = topSafe + 16;
-        const yRow1 = yCard + 96;
-        const yRow2 = yRow1 + 60;
-        const yRow3 = yRow2 + 60;
-        const yLogout = yRow3 + 74;
-
-        const rProfileCard = { x: pad, y: yCard, width: contentW, height: 78 };
-        const rNotifSwitch = { x: pad, y: yRow1, width: contentW, height: 48 };
-        const rBioSwitch = { x: pad, y: yRow2, width: contentW, height: 48 };
-        const rEnvBtn = { x: pad, y: yRow3, width: contentW, height: 48 };
-        const rLogoutBtn = { x: pad, y: yLogout, width: contentW, height: 46 };
-
-        screenNodes = [
-          node('XCUIElementTypeOther', 'card_user_profile', 'Raka Pratama - Senior QA Automation', null, rProfileCard),
-          node('XCUIElementTypeSwitch', 'switch_push_notif', 'Notifikasi Build & CI/CD', state.demoData.pushNotif ? '1' : '0', rNotifSwitch),
-          node('XCUIElementTypeSwitch', 'switch_biometric_auth', 'Login Biometrik Face ID', state.demoData.biometricAuth ? '1' : '0', rBioSwitch),
-          node('XCUIElementTypeButton', 'btn_env_switcher', 'Server Environment', state.demoData.environment, rEnvBtn),
-          node('XCUIElementTypeButton', 'btn_logout_account', 'Keluar dari Akun', null, rLogoutBtn)
-        ];
-
-        screenHTML = `
-          <div class="w-full h-full bg-[#090f1d] text-white relative">
-            ${statusBarHTML}
-
-            <div style="${pctStyle(rProfileCard)}"
-                 class="rounded-2xl bg-slate-900 border border-slate-800 px-3 flex items-center gap-2.5">
-              <div class="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 to-cyan-600 flex items-center justify-center font-bold text-xs text-slate-950 shrink-0">
-                QA
-              </div>
-              <div class="min-w-0">
-                <p class="text-xs font-bold text-white truncate">Raka Pratama</p>
-                <p class="text-[10px] text-slate-400 truncate">Senior QA Automation Engineer</p>
-              </div>
-            </div>
-
-            <!-- Switch 1 -->
-            <div style="${pctStyle(rNotifSwitch)}"
-                 class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 flex items-center justify-between">
-              <span class="text-[11px] text-slate-200 truncate">Notifikasi Build &amp; CI/CD</span>
-              <div class="w-8 h-4 rounded-full p-0.5 shrink-0 ${state.demoData.pushNotif ? 'bg-emerald-500' : 'bg-slate-700'}">
-                <div class="w-3 h-3 rounded-full bg-white transition-transform ${state.demoData.pushNotif ? 'translate-x-4' : 'translate-x-0'}"></div>
-              </div>
-            </div>
-
-            <!-- Switch 2 -->
-            <div style="${pctStyle(rBioSwitch)}"
-                 class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 flex items-center justify-between">
-              <span class="text-[11px] text-slate-200 truncate">Login Biometrik Face ID</span>
-              <div class="w-8 h-4 rounded-full p-0.5 shrink-0 ${state.demoData.biometricAuth ? 'bg-emerald-500' : 'bg-slate-700'}">
-                <div class="w-3 h-3 rounded-full bg-white transition-transform ${state.demoData.biometricAuth ? 'translate-x-4' : 'translate-x-0'}"></div>
-              </div>
-            </div>
-
-            <!-- Environment Switcher -->
-            <div style="${pctStyle(rEnvBtn)}"
-                 class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 flex items-center justify-between">
-              <span class="text-[11px] text-slate-200">Environment</span>
-              <span class="text-[10px] font-mono text-cyan-400">${escapeHtml(state.demoData.environment)}</span>
-            </div>
-
-            <!-- Logout Button -->
-            <div style="${pctStyle(rLogoutBtn)}"
-                 class="rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-400 font-semibold text-xs flex items-center justify-center">
-              Keluar dari Akun
-            </div>
-          </div>
-        `;
-      }
-
-      // Root XCUIApplication Tree
-      const root = node(
-        'XCUIApplication',
-        'com.simbridge.demoapp',
-        'SimBridge Demo App',
-        null,
-        { x: 0, y: 0, width, height },
-        [
-          node('XCUIElementTypeWindow', null, 'Main Window', null, { x: 0, y: 0, width, height }, [
-            statusBar,
-            node('XCUIElementTypeOther', 'root_view_container', 'Screen Container', null, { x: 0, y: topSafe, width, height: height - topSafe }, screenNodes)
-          ])
-        ]
-      );
-
-      document.getElementById('demo-screen-canvas').innerHTML = screenHTML;
-      ingestAccessibilityTree(root);
-    }
-
-    function escapeHtml(str) {
-      return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-    }
-
-    // =========================================================================
-    // 5. NORMALISASI & INDEXING ACCESSIBILITY TREE (DEMO & LIVE WDA JSON)
-    // =========================================================================
-    function ingestAccessibilityTree(rawRoot) {
-      // WDA /source?format=json terkadang membungkus root di dalam property `value`
-      const actualRoot = (rawRoot && rawRoot.value && rawRoot.value.type) ? rawRoot.value : rawRoot;
-      const flat = [];
-
-      function traverse(n, uid = '0', parentUid = null, depth = 0) {
-        if (!n || typeof n !== 'object') return null;
-        const rect = n.rect || { x: 0, y: 0, width: 0, height: 0 };
-        const normalized = {
-          _uid: uid,
-          _parentUid: parentUid,
-          _depth: depth,
-          type: n.type || 'XCUIElementTypeOther',
-          name: n.name || null,
-          label: n.label || null,
-          value: n.value !== undefined && n.value !== null ? String(n.value) : null,
-          enabled: n.enabled !== false,
-          visible: n.visible !== false,
-          rect: {
-            x: Math.round(Number(rect.x) || 0),
-            y: Math.round(Number(rect.y) || 0),
-            width: Math.round(Number(rect.width) || 0),
-            height: Math.round(Number(rect.height) || 0)
-          },
-          children: []
-        };
-
-        flat.push(normalized);
-
-        if (Array.isArray(n.children)) {
-          n.children.forEach((child, idx) => {
-            const cNode = traverse(child, `${uid}.${idx}`, uid, depth + 1);
-            if (cNode) normalized.children.push(cNode);
-          });
-        }
-        return normalized;
-      }
-
-      state.rootNode = traverse(actualRoot);
-      state.flatNodes = flat;
-
-      // Perbarui dimensi SVG viewBox agar sinkron 1:1 dengan koordinat WDA
-      updateDeviceViewportSize();
-
-      // Hitung cakupan Accessibility ID pada elemen interaktif / leaf
-      const interactiveNodes = flat.filter(n =>
-        n.children.length === 0 || ['XCUIElementTypeButton', 'XCUIElementTypeTextField', 'XCUIElementTypeSecureTextField', 'XCUIElementTypeSwitch'].includes(n.type)
-      );
-      const withIdCount = interactiveNodes.filter(n => Boolean(n.name)).length;
-      const pct = interactiveNodes.length ? Math.round((withIdCount / interactiveNodes.length) * 100) : 100;
-      document.getElementById('id-coverage-badge').textContent = `ID Coverage: ${pct}%`;
-      document.getElementById('tree-node-count').textContent = `${flat.length} nodes`;
-
-      // Pertahankan seleksi jika UID masih ada, jika tidak pilih node pertama yang menarik
-      if (!state.selectedUid || !flat.some(n => n._uid === state.selectedUid)) {
-        const firstInteresting = flat.find(n => n.name && !['XCUIApplication', 'XCUIElementTypeWindow', 'XCUIElementTypeStatusBar', 'XCUIElementTypeOther'].includes(n.type)) || flat[0];
-        if (firstInteresting) selectNodeByUid(firstInteresting._uid, false);
+      text.textContent = label;
+      if (status === 'connected') {
+        dot.className = 'relative status-pulse w-2 h-2 rounded-full bg-emerald-400';
+        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-[11px] font-medium text-emerald-300';
+      } else if (status === 'connecting') {
+        dot.className = 'relative w-2 h-2 rounded-full bg-amber-400 animate-ping';
+        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-[11px] font-medium text-amber-300';
+      } else if (status === 'error') {
+        dot.className = 'relative w-2 h-2 rounded-full bg-rose-500';
+        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/40 text-[11px] font-medium text-rose-300';
       } else {
-        selectNodeByUid(state.selectedUid, false);
+        dot.className = 'relative w-2 h-2 rounded-full bg-slate-500';
+        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-[11px] font-medium text-slate-400';
       }
-
-      renderAccessibilityTree();
-      renderSvgOverlay();
-    }
-
-    // =========================================================================
-    // 6. SVG OVERLAY & HIT-TESTING KOORDINAT IOS POINTS
-    // =========================================================================
-    function renderSvgOverlay() {
-      const allBoxesGroup = document.getElementById('svg-all-boxes');
-      allBoxesGroup.innerHTML = '';
-
-      if (state.showAllBoxes && state.flatNodes.length) {
-        state.flatNodes.forEach(n => {
-          if (!n.visible || n.rect.width <= 0 || n.rect.height <= 0) return;
-          if (['XCUIApplication', 'XCUIElementTypeWindow'].includes(n.type)) return;
-          const rectEl = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-          rectEl.setAttribute('x', n.rect.x);
-          rectEl.setAttribute('y', n.rect.y);
-          rectEl.setAttribute('width', n.rect.width);
-          rectEl.setAttribute('height', n.rect.height);
-          rectEl.setAttribute('fill', 'none');
-          rectEl.setAttribute('stroke', n.name ? 'rgba(16, 185, 129, 0.45)' : 'rgba(245, 158, 11, 0.45)');
-          rectEl.setAttribute('stroke-width', '1');
-          rectEl.setAttribute('stroke-dasharray', '3 2');
-          allBoxesGroup.appendChild(rectEl);
-        });
-      }
-
-      updateSvgHighlightBoxes();
-    }
-
-    function updateSvgHighlightBoxes() {
-      const hoverGroup = document.getElementById('svg-hover-group');
-      const hoverRect = document.getElementById('svg-hover-rect');
-      const selectedGroup = document.getElementById('svg-selected-group');
-      const selectedRect = document.getElementById('svg-selected-rect');
-      const badge = document.getElementById('hover-floating-badge');
-
-      const hoveredNode = state.flatNodes.find(n => n._uid === state.hoveredUid);
-      if (hoveredNode && state.interactionMode === 'inspect') {
-        hoverGroup.classList.remove('hidden');
-        hoverRect.setAttribute('x', hoveredNode.rect.x);
-        hoverRect.setAttribute('y', hoveredNode.rect.y);
-        hoverRect.setAttribute('width', hoveredNode.rect.width);
-        hoverRect.setAttribute('height', hoveredNode.rect.height);
-
-        const { width, height } = getLogicalDimensions();
-        const shortType = hoveredNode.type.replace('XCUIElementType', '');
-        const idTag = hoveredNode.name ? `#${hoveredNode.name}` : '(No ID)';
-        badge.textContent = `${shortType} • ${idTag}`;
-        badge.classList.remove('hidden');
-
-        // Posisikan badge secara proporsional di atas/bawah elemen
-        const pctX = Math.min(Math.max((hoveredNode.rect.x / width) * 100, 2), 55);
-        const topPt = hoveredNode.rect.y > 26 ? hoveredNode.rect.y - 22 : hoveredNode.rect.y + hoveredNode.rect.height + 4;
-        const pctY = Math.min(Math.max((topPt / height) * 100, 2), 92);
-        badge.style.left = `${pctX}%`;
-        badge.style.top = `${pctY}%`;
-      } else {
-        hoverGroup.classList.add('hidden');
-        badge.classList.add('hidden');
-      }
-
-      const selectedNode = state.flatNodes.find(n => n._uid === state.selectedUid);
-      if (selectedNode) {
-        selectedGroup.classList.remove('hidden');
-        selectedRect.setAttribute('x', selectedNode.rect.x);
-        selectedRect.setAttribute('y', selectedNode.rect.y);
-        selectedRect.setAttribute('width', selectedNode.rect.width);
-        selectedRect.setAttribute('height', selectedNode.rect.height);
-      } else {
-        selectedGroup.classList.add('hidden');
-      }
-    }
-
-    function clientToIosPoints(clientX, clientY) {
-      const svg = document.getElementById('inspector-svg');
-      const rect = svg.getBoundingClientRect();
-      const { width, height } = getLogicalDimensions();
-      const ptX = Math.round(((clientX - rect.left) / rect.width) * width);
-      const ptY = Math.round(((clientY - rect.top) / rect.height) * height);
-      return {
-        x: Math.max(0, Math.min(width, ptX)),
-        y: Math.max(0, Math.min(height, ptY))
-      };
-    }
-
-    function findDeepestNodeAtPoint(ptX, ptY) {
-      // Cari semua node visible yang memuat koordinat (ptX, ptY)
-      const matches = state.flatNodes.filter(n =>
-        n.visible &&
-        n.rect.width > 0 &&
-        n.rect.height > 0 &&
-        ptX >= n.rect.x &&
-        ptX <= n.rect.x + n.rect.width &&
-        ptY >= n.rect.y &&
-        ptY <= n.rect.y + n.rect.height
-      );
-      if (!matches.length) return null;
-
-      // Prioritaskan node terdalam (depth tertinggi) dan luas area terkecil
-      matches.sort((a, b) => {
-        if (b._depth !== a._depth) return b._depth - a._depth;
-        return (a.rect.width * a.rect.height) - (b.rect.width * b.rect.height);
-      });
-      return matches[0];
-    }
-
-    // Event Listener Interaksi Mouse & Touch pada Layar Simulator
-    const inspectorSvg = document.getElementById('inspector-svg');
-
-    inspectorSvg.addEventListener('mousemove', (e) => {
-      const pt = clientToIosPoints(e.clientX, e.clientY);
-      document.getElementById('telemetry-coords').textContent = `X: ${pt.x} pt, Y: ${pt.y} pt`;
-
-      if (state.interactionMode === 'inspect') {
-        const hit = findDeepestNodeAtPoint(pt.x, pt.y);
-        const newHoverUid = hit ? hit._uid : null;
-        if (newHoverUid !== state.hoveredUid) {
-          state.hoveredUid = newHoverUid;
-          updateSvgHighlightBoxes();
-          highlightTreeRowHover(newHoverUid);
-        }
-      }
-    });
-
-    inspectorSvg.addEventListener('mouseleave', () => {
-      state.hoveredUid = null;
-      document.getElementById('telemetry-coords').textContent = 'X: -- pt, Y: -- pt';
-      updateSvgHighlightBoxes();
-      highlightTreeRowHover(null);
-    });
-
-    inspectorSvg.addEventListener('click', (e) => {
-      const pt = clientToIosPoints(e.clientX, e.clientY);
-      const hit = findDeepestNodeAtPoint(pt.x, pt.y);
-
-      if (state.interactionMode === 'inspect') {
-        if (hit) {
-          selectNodeByUid(hit._uid, true);
-        }
-      } else {
-        // Mode Tap: kirim sentuhan langsung ke layar simulator
-        if (hit) selectNodeByUid(hit._uid, false);
-        performTapAtCoordinate(pt.x, pt.y, hit);
-      }
-    });
-
-    function showTapVisualRipple(ptX, ptY) {
-      const { width, height } = getLogicalDimensions();
-      const layer = document.getElementById('tap-effects-layer');
-      const dot = document.createElement('div');
-      dot.className = 'tap-indicator';
-      dot.style.left = `${(ptX / width) * 100}%`;
-      dot.style.top = `${(ptY / height) * 100}%`;
-      layer.appendChild(dot);
-      setTimeout(() => dot.remove(), 600);
-    }
-
-    // =========================================================================
-    // 7. ACCESSIBILITY HIERARCHY TREE RENDERING & SYNC
-    // =========================================================================
-    function renderAccessibilityTree() {
-      const container = document.getElementById('tree-container');
-      const query = document.getElementById('tree-search-input').value.trim().toLowerCase();
-      const onlyWithId = document.getElementById('filter-only-id').checked;
-
-      if (!state.rootNode) {
-        container.innerHTML = '<div class="p-4 text-center text-slate-500">Hierarki UI kosong.</div>';
-        return;
-      }
-
-      // Jika user sedang memfilter / mencari, tampilkan daftar datar yang cocok agar mudah ditemukan
-      if (query || onlyWithId) {
-        const filtered = state.flatNodes.filter(n => {
-          if (onlyWithId && !n.name) return false;
-          if (!query) return true;
-          const hay = `${n.name || ''} ${n.label || ''} ${n.type || ''} ${n.value || ''}`.toLowerCase();
-          return hay.includes(query);
-        });
-
-        if (!filtered.length) {
-          container.innerHTML = '<div class="p-6 text-center text-slate-500">Tidak ada elemen yang cocok dengan filter.</div>';
-          return;
-        }
-
-        container.innerHTML = filtered.map(n => renderTreeNodeRowHTML(n, false, 0)).join('');
-        return;
-      }
-
-      // Render Nested Tree
-      function buildNestedHTML(n) {
-        const hasChildren = n.children && n.children.length > 0;
-        const isExpanded = state.expandedUids.has(n._uid);
-        let html = renderTreeNodeRowHTML(n, hasChildren, n._depth, isExpanded);
-        if (hasChildren && isExpanded) {
-          html += n.children.map(child => buildNestedHTML(child)).join('');
-        }
-        return html;
-      }
-
-      container.innerHTML = buildNestedHTML(state.rootNode);
-    }
-
-    function renderTreeNodeRowHTML(n, hasChildren, depth, isExpanded = false) {
-      const isSelected = n._uid === state.selectedUid;
-      const isHovered = n._uid === state.hoveredUid;
-      const shortType = n.type.replace('XCUIElementType', '');
-      const indentPx = depth * 14;
-
-      const rowBg = isSelected
-        ? 'bg-emerald-500/15 border-emerald-500/40 text-white'
-        : isHovered
-          ? 'bg-cyan-500/15 border-cyan-500/30 text-cyan-200'
-          : 'border-transparent hover:bg-ide-hover text-slate-300';
-
-      const idBadge = n.name
-        ? `<span class="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] truncate max-w-[140px]">#${escapeHtml(n.name)}</span>`
-        : (!['XCUIApplication', 'XCUIElementTypeWindow'].includes(n.type)
-            ? `<span class="px-1 py-0.2 rounded bg-amber-500/10 text-amber-400/80 border border-amber-500/20 text-[9px]">No ID</span>`
-            : '');
-
-      const labelSnippet = n.label
-        ? `<span class="text-slate-400 truncate max-w-[120px]">"${escapeHtml(n.label)}"</span>`
-        : '';
-
-      return `
-        <div data-tree-uid="${n._uid}"
-             style="padding-left: ${indentPx + 6}px"
-             onmouseenter="onTreeRowHover('${n._uid}')"
-             onmouseleave="onTreeRowHover(null)"
-             onclick="selectNodeByUid('${n._uid}', false)"
-             class="tree-row flex items-center gap-1.5 py-1 pr-2 rounded-md border cursor-pointer transition-colors ${rowBg}">
-          ${hasChildren
-            ? `<button onclick="event.stopPropagation(); toggleTreeExpand('${n._uid}')" class="w-4 h-4 flex items-center justify-center text-slate-500 hover:text-white shrink-0">
-                 ${isExpanded ? '▼' : '▶'}
-               </button>`
-            : `<span class="w-4 h-4 inline-block shrink-0"></span>`
-          }
-          <span class="text-cyan-400 font-semibold shrink-0">${escapeHtml(shortType)}</span>
-          ${idBadge}
-          ${labelSnippet}
-        </div>
-      `;
-    }
-
-    function toggleTreeExpand(uid) {
-      if (state.expandedUids.has(uid)) state.expandedUids.delete(uid);
-      else state.expandedUids.add(uid);
-      renderAccessibilityTree();
-    }
-
-    function expandAllTreeNodes(expand) {
-      if (expand) {
-        state.flatNodes.forEach(n => state.expandedUids.add(n._uid));
-      } else {
-        state.expandedUids = new Set(['0']);
-      }
-      renderAccessibilityTree();
-    }
-
-    function onTreeRowHover(uid) {
-      state.hoveredUid = uid;
-      updateSvgHighlightBoxes();
-    }
-
-    function highlightTreeRowHover(uid) {
-      document.querySelectorAll('.tree-row').forEach(el => {
-        const rowUid = el.getAttribute('data-tree-uid');
-        if (rowUid === state.selectedUid) return;
-        if (rowUid === uid) {
-          el.classList.add('bg-cyan-500/15', 'border-cyan-500/30');
-        } else {
-          el.classList.remove('bg-cyan-500/15', 'border-cyan-500/30');
-        }
-      });
-    }
-
-    function selectNodeByUid(uid, scrollIntoTree = true) {
-      state.selectedUid = uid;
-      const node = state.flatNodes.find(n => n._uid === uid);
-      if (!node) return;
-
-      // Auto-expand semua parent node di tree
-      let currParent = node._parentUid;
-      while (currParent) {
-        state.expandedUids.add(currParent);
-        const pObj = state.flatNodes.find(n => n._uid === currParent);
-        currParent = pObj ? pObj._parentUid : null;
-      }
-
-      renderAccessibilityTree();
-      updateSvgHighlightBoxes();
-      renderInspectorDetails(node);
-
-      if (scrollIntoTree) {
-        const rowEl = document.querySelector(`[data-tree-uid="${uid}"]`);
-        if (rowEl) rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      }
-    }
-
-    // =========================================================================
-    // 8. ELEMENT INSPECTOR & LOCATOR GENERATOR
-    // =========================================================================
-    function renderInspectorDetails(n) {
-      document.getElementById('inspector-empty-state').classList.add('hidden');
-      document.getElementById('inspector-active-content').classList.remove('hidden');
-
-      const shortType = n.type.replace('XCUIElementType', '');
-      document.getElementById('selected-type-pill').textContent = shortType;
-
-      // Render Banner Status Accessibility ID (Success vs Warning)
-      const bannerEl = document.getElementById('id-status-banner');
-      if (n.name) {
-        bannerEl.className = 'rounded-xl px-3 py-2.5 border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-xs flex items-start gap-2.5';
-        bannerEl.innerHTML = `
-          <span class="font-bold text-emerald-400 mt-0.5">✓</span>
-          <div class="min-w-0 flex-1">
-            <p class="font-semibold text-emerald-200">Accessibility ID Tersedia</p>
-            <p class="text-[11px] text-emerald-300/90 mt-0.5">Elemen memiliki <code class="font-mono text-white">#${escapeHtml(n.name)}</code> — stabil untuk automation testing.</p>
-          </div>
-        `;
-      } else {
-        bannerEl.className = 'rounded-xl px-3 py-2.5 border border-amber-500/40 bg-amber-500/10 text-amber-300 text-xs flex items-start gap-2.5';
-        bannerEl.innerHTML = `
-          <span class="font-bold text-amber-400 mt-0.5">⚠</span>
-          <div class="min-w-0 flex-1">
-            <p class="font-semibold text-amber-200">No Accessibility ID</p>
-            <p class="text-[11px] text-amber-300/90 mt-0.5">Disarankan tambah <code class="font-mono text-amber-100">.accessibilityIdentifier()</code> di kode iOS agar test tidak mudah patah.</p>
-          </div>
-        `;
-      }
-
-      const centerX = Math.round(n.rect.x + n.rect.width / 2);
-      const centerY = Math.round(n.rect.y + n.rect.height / 2);
-
-      document.getElementById('prop-center-tap').textContent = `Center Tap: (${centerX}, ${centerY})`;
-      document.getElementById('prop-name').textContent = n.name || '(Tidak ada Accessibility ID)';
-      document.getElementById('prop-name').className = n.name
-        ? 'font-mono font-semibold text-emerald-400 truncate'
-        : 'font-mono italic text-amber-400 truncate';
-
-      document.getElementById('prop-type').textContent = n.type;
-      document.getElementById('prop-label').textContent = n.label || '-';
-      document.getElementById('prop-value').textContent = n.value || '-';
-      document.getElementById('prop-enabled').textContent = `enabled: ${n.enabled}`;
-      document.getElementById('prop-visible').textContent = `visible: ${n.visible}`;
-      document.getElementById('prop-rect').textContent = `x: ${n.rect.x}, y: ${n.rect.y}, w: ${n.rect.width}, h: ${n.rect.height}`;
-
-      // Bangun daftar locator siap pakai
-      const locators = generateLocatorsForNode(n);
-      const hintEl = document.getElementById('locator-quality-hint');
-      hintEl.textContent = n.name
-        ? '★ Stabil (Accessibility ID tersedia)'
-        : '⚠ Tidak ada ID — Gunakan Predicate/XPath';
-      hintEl.className = n.name ? 'text-[10px] text-emerald-400 font-medium' : 'text-[10px] text-amber-400 font-medium';
-
-      const listEl = document.getElementById('locators-list');
-      listEl.innerHTML = locators.map((loc, i) => `
-        <div class="bg-ide-panel border ${loc.recommended ? 'border-emerald-500/40' : 'border-ide-border'} rounded-xl p-2.5 flex items-center justify-between gap-2">
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5">
-              <span class="text-[10px] font-semibold uppercase tracking-wider ${loc.recommended ? 'text-emerald-400' : 'text-slate-400'}">${loc.title}</span>
-              ${loc.badge ? `<span class="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300">${loc.badge}</span>` : ''}
-            </div>
-            <p id="loc-val-${i}" class="font-mono text-[11px] text-slate-200 truncate mt-1">${escapeHtml(loc.value)}</p>
-          </div>
-          <button onclick="copyTextById('loc-val-${i}')"
-            class="px-2.5 py-1.5 rounded-lg bg-ide-card hover:bg-ide-hover border border-ide-border text-[11px] text-cyan-300 font-medium shrink-0 transition-colors">
-            Salin
-          </button>
-        </div>
-      `).join('');
-
-      renderAutomationSnippet(n);
-    }
-
-    function generateLocatorsForNode(n) {
-      const items = [];
-      if (n.name) {
-        items.push({
-          title: 'Accessibility ID (Appium / XCUITest)',
-          badge: 'Prioritas #1',
-          recommended: true,
-          value: n.name
-        });
-        items.push({
-          title: 'Appium Tilde Selector',
-          recommended: false,
-          value: `~${n.name}`
-        });
-        items.push({
-          title: 'iOS Predicate String',
-          recommended: false,
-          value: `type == '${n.type}' AND name == '${n.name}'`
-        });
-        items.push({
-          title: 'iOS Class Chain',
-          recommended: false,
-          value: `**/${n.type}[\`name == "${n.name}"\`]`
-        });
-        items.push({
-          title: 'XPath',
-          recommended: false,
-          value: `//${n.type}[@name="${n.name}"]`
-        });
-      } else if (n.label) {
-        items.push({
-          title: 'iOS Predicate String (by Label)',
-          badge: 'Fallback Terbaik',
-          recommended: true,
-          value: `type == '${n.type}' AND label == '${n.label}'`
-        });
-        items.push({
-          title: 'iOS Class Chain (by Label)',
-          recommended: false,
-          value: `**/${n.type}[\`label == "${n.label}"\`]`
-        });
-        items.push({
-          title: 'XPath (by Label)',
-          recommended: false,
-          value: `//${n.type}[@label="${n.label}"]`
-        });
-      } else {
-        items.push({
-          title: 'XPath (Structural)',
-          recommended: true,
-          value: `//${n.type}`
-        });
-      }
-      return items;
-    }
-
-    function setSnippetTab(tabName) {
-      state.snippetTab = tabName;
-      document.querySelectorAll('.snippet-tab').forEach(btn => {
-        if (btn.getAttribute('data-tab') === tabName) {
-          btn.className = 'snippet-tab px-2 py-1 rounded text-[11px] font-medium bg-cyan-600 text-white';
-        } else {
-          btn.className = 'snippet-tab px-2 py-1 rounded text-[11px] font-medium text-slate-400 hover:text-slate-200';
-        }
-      });
-      const node = state.flatNodes.find(n => n._uid === state.selectedUid);
-      if (node) renderAutomationSnippet(node);
-    }
-
-    function renderAutomationSnippet(n) {
-      const codeEl = document.getElementById('automation-code-block');
-      const isInput = ['XCUIElementTypeTextField', 'XCUIElementTypeSecureTextField', 'XCUIElementTypeSearchField'].includes(n.type);
-      const actionJS = isInput ? `await el.setValue('qa_test_input');` : `await el.click();`;
-      const actionPy = isInput ? `el.send_keys("qa_test_input")` : `el.click()`;
-      const actionSwift = isInput ? `el.tap()\nel.typeText("qa_test_input")` : `el.tap()`;
-
-      const selectorJS = n.name
-        ? `const el = await driver.$('~${n.name}');`
-        : n.label
-          ? `const el = await driver.$('-ios predicate string:label == "${n.label}"');`
-          : `const el = await driver.$('//${n.type}');`;
-
-      const selectorPy = n.name
-        ? `el = driver.find_element(AppiumBy.ACCESSIBILITY_ID, "${n.name}")`
-        : n.label
-          ? `el = driver.find_element(AppiumBy.IOS_PREDICATE, 'label == "${n.label}"')`
-          : `el = driver.find_element(AppiumBy.XPATH, "//${n.type}")`;
-
-      const swiftCollection = {
-        XCUIElementTypeButton: 'buttons',
-        XCUIElementTypeTextField: 'textFields',
-        XCUIElementTypeSecureTextField: 'secureTextFields',
-        XCUIElementTypeSwitch: 'switches',
-        XCUIElementTypeStaticText: 'staticTexts'
-      }[n.type] || 'otherElements';
-
-      const idOrLabel = n.name || n.label || '';
-      const selectorSwift = `let app = XCUIApplication()\nlet el = app.${swiftCollection}["${idOrLabel}"]`;
-
-      const maestroYaml = n.name
-        ? `- tapOn:\n    id: "${n.name}"`
-        : n.label
-          ? `- tapOn: "${n.label}"`
-          : `- tapOn:\n    point: "${Math.round(n.rect.x + n.rect.width/2)},${Math.round(n.rect.y + n.rect.height/2)}"`;
-
-      const snippets = {
-        'appium-js': `// WebdriverIO + Appium XCUITest\n${selectorJS}\nawait el.waitForDisplayed({ timeout: 5000 });\n${actionJS}`,
-        'appium-py': `# Appium Python Client\nfrom appium.webdriver.common.appiumby import AppiumBy\n\n${selectorPy}\n${actionPy}`,
-        'xcuitest': `// Apple Native XCUITest (Swift)\n${selectorSwift}\nXCTAssertTrue(el.waitForExistence(timeout: 5))\n${actionSwift}`,
-        'maestro': `# Maestro Mobile UI Flow\nappId: com.simbridge.demoapp\n---\n${maestroYaml}${isInput ? '\n- inputText: "qa_test_input"' : ''}`
-      };
-
-      codeEl.textContent = snippets[state.snippetTab] || snippets['appium-js'];
-    }
-
-    function copySnippetCode() {
-      const code = document.getElementById('automation-code-block').textContent;
-      copyToClipboard(code, 'Snippet kode automation');
-    }
-
-    // =========================================================================
-    // 9. INTERAKSI SIMULATOR (DEMO & LIVE MACOS BRIDGE API)
-    // =========================================================================
-    async function performTapAtCoordinate(ptX, ptY, hitNode = null) {
-      showTapVisualRipple(ptX, ptY);
-
-      if (state.appMode === 'demo') {
-        if (!hitNode || !hitNode.name) {
-          showToast(`Tap pada (${ptX}, ${ptY}) pt`, 'info');
-          return;
-        }
-        handleDemoInteraction(hitNode.name, 'tap');
-        return;
-      }
-
-      // Live macOS Bridge API
-      try {
-        const sid = await ensureWdaSession();
-        await bridgeFetch(`/session/${sid}/wda/tap/0`, {
-          method: 'POST',
-          body: JSON.stringify({ x: ptX, y: ptY })
-        });
-        showToast(`Tap dikirim ke macOS Simulator (${ptX}, ${ptY})`, 'success');
-        setTimeout(() => refreshSourceTree(), 450);
-      } catch (err) {
-        showToast(`Gagal mengirim tap: ${err.message}`, 'error');
-      }
-    }
-
-    function executeElementTap() {
-      const node = state.flatNodes.find(n => n._uid === state.selectedUid);
-      if (!node) return;
-      const cx = Math.round(node.rect.x + node.rect.width / 2);
-      const cy = Math.round(node.rect.y + node.rect.height / 2);
-      performTapAtCoordinate(cx, cy, node);
-    }
-
-    async function executeElementSendKeys() {
-      const inputEl = document.getElementById('quick-send-keys-input');
-      const text = inputEl.value;
-      if (!text) {
-        showToast('Masukkan teks terlebih dahulu sebelum mengirim', 'warn');
-        return;
-      }
-
-      const node = state.flatNodes.find(n => n._uid === state.selectedUid);
-      if (state.appMode === 'demo') {
-        if (node && node.name) {
-          handleDemoInteraction(node.name, 'keys', text);
-          inputEl.value = '';
-        } else {
-          showToast('Pilih elemen TextField/SearchField terlebih dahulu', 'warn');
-        }
-        return;
-      }
-
-      // Live macOS Bridge API
-      try {
-        const sid = await ensureWdaSession();
-        if (node) {
-          const cx = Math.round(node.rect.x + node.rect.width / 2);
-          const cy = Math.round(node.rect.y + node.rect.height / 2);
-          await bridgeFetch(`/session/${sid}/wda/tap/0`, { method: 'POST', body: JSON.stringify({ x: cx, y: cy }) });
-        }
-        await bridgeFetch(`/session/${sid}/wda/keys`, { method: 'POST', body: JSON.stringify({ value: text.split('') }) });
-        inputEl.value = '';
-        showToast(`Teks "${text}" dikirim ke simulator macOS`, 'success');
-        setTimeout(() => refreshSourceTree(), 500);
-      } catch (err) {
-        showToast(`Gagal mengirim teks: ${err.message}`, 'error');
-      }
-    }
-
-    function handleDemoInteraction(elementId, actionType, textValue = '') {
-      if (actionType === 'keys') {
-        if (elementId === 'input_email') state.demoData.email = textValue;
-        else if (elementId === 'input_password') state.demoData.password = '•'.repeat(Math.max(4, textValue.length));
-        else if (elementId === 'search_products') state.demoData.searchQuery = textValue;
-        showToast(`Send Keys ke #${elementId}: "${textValue}"`, 'success');
-        buildDemoTreeAndHTML();
-        return;
-      }
-
-      // Tap actions pada layar demo
-      switch (elementId) {
-        case 'switch_remember_me':
-          state.demoData.rememberMe = !state.demoData.rememberMe;
-          showToast(`Toggle #switch_remember_me -> ${state.demoData.rememberMe}`, 'info');
-          break;
-        case 'btn_submit_login':
-        case 'btn_sso_apple':
-        case 'btn_sso_google':
-          state.demoData.loginMessage = 'Autentikasi berhasil! Mengalihkan ke Katalog...';
-          buildDemoTreeAndHTML();
-          showToast(`Tap #${elementId} — Login Sukses!`, 'success');
-          setTimeout(() => {
-            state.demoData.loginMessage = '';
-            changeDemoScreen('ecommerce');
-          }, 850);
-          return;
-        case 'chip_cat_all':
-          state.demoData.selectedCategory = 'Semua';
-          break;
-        case 'chip_cat_audio':
-          state.demoData.selectedCategory = 'Audio';
-          break;
-        case 'chip_cat_wearable':
-          state.demoData.selectedCategory = 'Wearable';
-          break;
-        case 'btn_add_cart_airpods':
-        case 'btn_add_cart_watch':
-          state.demoData.cartCount += 1;
-          showToast(`Produk ditambahkan (#${elementId}) • Total: ${state.demoData.cartCount}`, 'success');
-          break;
-        case 'tab_nav_profile':
-          changeDemoScreen('profile');
-          return;
-        case 'tab_nav_home':
-          changeDemoScreen('ecommerce');
-          return;
-        case 'switch_push_notif':
-          state.demoData.pushNotif = !state.demoData.pushNotif;
-          break;
-        case 'switch_biometric_auth':
-          state.demoData.biometricAuth = !state.demoData.biometricAuth;
-          break;
-        case 'btn_env_switcher':
-          state.demoData.environment = state.demoData.environment.includes('Staging')
-            ? 'Production (v2.14.0)'
-            : 'Staging (v2.14.0)';
-          break;
-        case 'btn_logout_account':
-          showToast('Logout berhasil — Kembali ke Layar Login', 'info');
-          changeDemoScreen('login');
-          return;
-        default:
-          showToast(`Tap pada #${elementId}`, 'info');
-      }
-
-      buildDemoTreeAndHTML();
-    }
-
-    // =========================================================================
-    // 10. KONEKSI LIVE MACOS HOST (WDA BRIDGE INTEGRATION + BRIDGE TOKEN)
-    // =========================================================================
-    async function bridgeFetch(path, options = {}) {
-      const base = state.live.baseUrl.replace(/\/+$/, '');
-      if (!base) throw new Error('Bridge URL belum diisi');
-
-      const token = (state.live.token || '').trim();
-      const headers = {
-        'Content-Type': 'application/json',
-        ...(options.headers || {})
-      };
-
-      // Otomatis sisipkan token pada kedua header autentikasi
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-        headers['x-bridge-token'] = token;
-      }
-
-      const res = await fetch(`${base}${path}`, { ...options, headers });
-
-      if (res.status === 401) {
-        state.live.connected = false;
-        setLiveStatus('unauthorized', '401 Unauthorized');
-        updateConnectButtonUI(false);
-        const authBanner = document.getElementById('live-auth-error-banner');
-        if (authBanner) authBanner.classList.remove('hidden');
-        throw new Error('401 Unauthorized — Bridge Token salah atau belum diisi');
-      }
-
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-
-      return res.json();
-    }
-
-    async function ensureWdaSession() {
-      if (state.live.sessionId) return state.live.sessionId;
-      try {
-        const statusRes = await bridgeFetch('/status');
-        const existingSid = statusRes.sessionId || (statusRes.value && statusRes.value.sessionId);
-        if (existingSid) {
-          state.live.sessionId = existingSid;
-          return existingSid;
-        }
-      } catch {
-        // Lanjut buat session baru
-      }
-
-      const sessionRes = await bridgeFetch('/session', {
-        method: 'POST',
-        body: JSON.stringify({ capabilities: {} })
-      });
-      const newSid = sessionRes.sessionId || (sessionRes.value && sessionRes.value.sessionId);
-      if (!newSid) throw new Error('Gagal mendapatkan sessionId WDA');
-      state.live.sessionId = newSid;
-      return newSid;
-    }
-
-    function toggleLiveConnection() {
-      if (state.live.connected) {
-        disconnectLiveBridge();
-      } else {
-        connectLiveBridge();
-      }
-    }
-
-    function disconnectLiveBridge() {
-      state.live.connected = false;
-      state.live.sessionId = null;
-
-      const imgEl = document.getElementById('live-mjpeg-img');
-      const placeholder = document.getElementById('live-stream-placeholder');
-      imgEl.removeAttribute('src');
-      imgEl.classList.add('hidden');
-      placeholder.classList.remove('hidden');
-
-      setLiveStatus('disconnected', 'Disconnected');
-      updateConnectButtonUI(false);
-      showToast('Koneksi ke macOS Bridge diputus', 'info');
     }
 
     function updateConnectButtonUI(isConnected) {
@@ -2069,131 +1594,283 @@ cloudflared tunnel --url http://localhost:3001</pre>
       }
     }
 
+    async function bridgeFetch(path, options = {}) {
+      const base = state.live.baseUrl.replace(/\/+$/, '');
+      const headers = new Headers(options.headers || {});
+      if (state.live.token) {
+        headers.set('Authorization', `Bearer ${state.live.token}`);
+        headers.set('x-bridge-token', state.live.token);
+      }
+      if (options.body && !headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
+
+      const res = await fetch(`${base}${path}`, { ...options, headers });
+      if (res.status === 401) {
+        document.getElementById('live-auth-error-banner').classList.remove('hidden');
+        setLiveStatus('error', '401 Unauthorized');
+        throw new Error('Token Bridge tidak valid (401 Unauthorized)');
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} pada ${path}`);
+      }
+      return res.json();
+    }
+
+    async function ensureWdaSession() {
+      if (state.live.sessionId) return state.live.sessionId;
+      try {
+        const statusRes = await bridgeFetch('/status');
+        const existingSid = statusRes.sessionId || (statusRes.value && statusRes.value.sessionId);
+        if (statusRes.value && statusRes.value.os && statusRes.value.os.version) {
+          state.live.detectedOsVersion = statusRes.value.os.version;
+        }
+        if (existingSid) {
+          state.live.sessionId = existingSid;
+          return existingSid;
+        }
+      } catch {
+        // Buat session baru jika belum ada
+      }
+
+      const sessionRes = await bridgeFetch('/session', {
+        method: 'POST',
+        body: JSON.stringify({ capabilities: {} })
+      });
+      const newSid = sessionRes.sessionId || (sessionRes.value && sessionRes.value.sessionId);
+      const caps = (sessionRes.value && sessionRes.value.capabilities) || sessionRes.capabilities || {};
+      if (caps.deviceName) state.live.detectedDeviceName = caps.deviceName;
+      if (caps.sdkVersion) state.live.detectedOsVersion = caps.sdkVersion;
+
+      if (!newSid) throw new Error('Gagal mendapatkan sessionId WDA');
+      state.live.sessionId = newSid;
+      return newSid;
+    }
+
+    async function fetchLiveDeviceMetadata() {
+      try {
+        const infoRes = await bridgeFetch('/wda/device/info');
+        const info = (infoRes && infoRes.value) ? infoRes.value : infoRes;
+        if (info && info.name) {
+          state.live.detectedDeviceName = info.name;
+        }
+        if (info && (info.osVersion || info.systemVersion)) {
+          state.live.detectedOsVersion = info.osVersion || info.systemVersion;
+        }
+      } catch {
+        // Fallback menggunakan resolusi layar WDA
+      }
+    }
+
+    function toggleLiveConnection() {
+      if (state.live.connected) {
+        disconnectLiveBridge();
+      } else {
+        connectLiveBridge();
+      }
+    }
+
+    function disconnectLiveBridge() {
+      state.live.connected = false;
+      state.live.sessionId = null;
+      state.live.detectedDeviceName = null;
+      state.live.detectedOsVersion = null;
+
+      const imgEl = document.getElementById('live-mjpeg-img');
+      const placeholder = document.getElementById('live-stream-placeholder');
+      imgEl.removeAttribute('src');
+      imgEl.classList.add('hidden');
+      placeholder.classList.remove('hidden');
+
+      setLiveStatus('disconnected', 'Disconnected');
+      updateConnectButtonUI(false);
+      updateDeviceViewportSize();
+      showToast('Koneksi ke macOS Bridge diputus', 'info');
+    }
+
     async function connectLiveBridge() {
       saveBridgeCredentials();
-      const urlInput = state.live.baseUrl;
-      const tokenInput = state.live.token;
+      document.getElementById('live-auth-error-banner').classList.add('hidden');
 
-      if (!urlInput) {
-        showToast('Masukkan Bridge URL terlebih dahulu (contoh: https://xxxx.trycloudflare.com)', 'warn');
+      if (!state.live.baseUrl) {
+        showToast('Masukkan Bridge URL terlebih dahulu (contoh: http://192.168.1.45:3001)', 'warn');
         return;
       }
 
-      const authBanner = document.getElementById('live-auth-error-banner');
-      if (authBanner) authBanner.classList.add('hidden');
-
       setLiveStatus('connecting', 'Connecting...');
       try {
-        // 1. Verifikasi /bridge-health (dengan fallback ke /status)
-        try {
-          await bridgeFetch('/bridge-health');
-        } catch (healthErr) {
-          if (String(healthErr.message).includes('401')) throw healthErr;
-          await bridgeFetch('/status');
-        }
-
-        // 2. Pastikan sessionId WDA aktif
         await ensureWdaSession();
+        await fetchLiveDeviceMetadata();
 
-        // 3. Ambil UI Hierarchy JSON dari endpoint /source?format=json
         const sourceData = await bridgeFetch('/source?format=json');
 
         state.live.connected = true;
         setLiveStatus('connected', 'Connected');
         updateConnectButtonUI(true);
 
-        // 4. Aktifkan MJPEG Stream pada tag <img> dengan query ?token=
+        // Pasang MJPEG Stream dengan token query param
+        const base = state.live.baseUrl.replace(/\/+$/, '');
+        const tokenQuery = state.live.token ? `?token=${encodeURIComponent(state.live.token)}` : '';
         const imgEl = document.getElementById('live-mjpeg-img');
         const placeholder = document.getElementById('live-stream-placeholder');
-        const cleanBase = urlInput.replace(/\/+$/, '');
-        const tokenQuery = tokenInput ? `?token=${encodeURIComponent(tokenInput)}` : '';
 
-        imgEl.onerror = () => {
-          imgEl.classList.add('hidden');
-          placeholder.classList.remove('hidden');
-          if (state.live.connected) {
-            showToast('Aliran MJPEG terputus. Periksa port 9100 atau Bridge Token.', 'warn');
-          }
-        };
         imgEl.onload = () => {
           placeholder.classList.add('hidden');
           imgEl.classList.remove('hidden');
         };
-        imgEl.src = `${cleanBase}/stream${tokenQuery}`;
+        imgEl.onerror = () => {
+          imgEl.classList.add('hidden');
+          placeholder.classList.remove('hidden');
+        };
+        imgEl.src = `${base}/stream${tokenQuery}`;
 
         ingestAccessibilityTree(sourceData);
-        showToast('Berhasil terhubung ke macOS iOS Simulator!', 'success');
+        const devLabel = state.live.detectedDeviceName || 'iOS Simulator';
+        showToast(`Terhubung ke ${devLabel} di macOS!`, 'success');
       } catch (err) {
         state.live.connected = false;
-        state.live.sessionId = null;
-        updateConnectButtonUI(false);
         if (!String(err.message).includes('401')) {
-          setLiveStatus('error', 'Error');
+          setLiveStatus('error', 'Failed');
         }
-        showToast(`Koneksi gagal: ${err.message}`, 'error');
-      }
-    }
-
-    function setLiveStatus(status, text) {
-      const badge = document.getElementById('live-status-badge');
-      const dot = document.getElementById('live-status-dot');
-      const label = document.getElementById('live-status-text');
-      const modeDot = document.getElementById('live-mode-dot');
-      label.textContent = text;
-
-      if (status === 'connected') {
-        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-[11px] font-medium text-emerald-300';
-        dot.className = 'relative w-2 h-2 rounded-full bg-emerald-400 status-pulse';
-        modeDot.className = 'w-2 h-2 rounded-full bg-emerald-400';
-      } else if (status === 'connecting') {
-        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-[11px] font-medium text-amber-300';
-        dot.className = 'relative w-2 h-2 rounded-full bg-amber-400 status-pulse';
-        modeDot.className = 'w-2 h-2 rounded-full bg-amber-400';
-      } else if (status === 'unauthorized') {
-        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-500/50 text-[11px] font-semibold text-rose-300';
-        dot.className = 'relative w-2 h-2 rounded-full bg-rose-500';
-        modeDot.className = 'w-2 h-2 rounded-full bg-rose-500';
-      } else if (status === 'error') {
-        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/40 text-[11px] font-medium text-rose-300';
-        dot.className = 'relative w-2 h-2 rounded-full bg-rose-500';
-        modeDot.className = 'w-2 h-2 rounded-full bg-rose-500';
-      } else {
-        badge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-[11px] font-medium text-slate-400';
-        dot.className = 'relative w-2 h-2 rounded-full bg-slate-500';
-        modeDot.className = 'w-2 h-2 rounded-full bg-slate-500';
+        updateConnectButtonUI(false);
+        showToast(`Gagal terhubung: ${err.message}`, 'error');
       }
     }
 
     async function refreshSourceTree() {
       const icon = document.getElementById('refresh-icon');
-      icon.classList.add('animate-spin');
-      setTimeout(() => icon.classList.remove('animate-spin'), 500);
+      if (icon) icon.classList.add('animate-spin');
+
+      try {
+        if (state.appMode === 'demo') {
+          buildDemoTreeAndRender();
+          showToast('Hierarki UI demo diperbarui', 'info');
+        } else if (state.live.connected) {
+          const sourceData = await bridgeFetch('/source?format=json');
+          ingestAccessibilityTree(sourceData);
+          showToast('Accessibility Tree dari macOS diperbarui', 'success');
+        } else {
+          showToast('Hubungkan ke macOS Bridge terlebih dahulu', 'warn');
+        }
+      } catch (err) {
+        showToast(`Gagal refresh source: ${err.message}`, 'error');
+      } finally {
+        if (icon) setTimeout(() => icon.classList.remove('animate-spin'), 350);
+      }
+    }
+
+    function triggerTapEffect(ptX, ptY) {
+      const { width, height } = getLogicalDimensions();
+      const layer = document.getElementById('tap-effects-layer');
+      if (!layer) return;
+
+      const dot = document.createElement('div');
+      dot.className = 'tap-indicator';
+      dot.style.left = `${(ptX / width) * 100}%`;
+      dot.style.top = `${(ptY / height) * 100}%`;
+      layer.appendChild(dot);
+      setTimeout(() => dot.remove(), 600);
+    }
+
+    async function sendTapCoordinate(ptX, ptY) {
+      triggerTapEffect(ptX, ptY);
 
       if (state.appMode === 'demo') {
-        buildDemoTreeAndHTML();
-        showToast('UI Accessibility Tree diperbarui', 'info');
+        const hit = findDeepestNodeAt(ptX, ptY);
+        if (!hit) return;
+        selectNodeByUid(hit.uid, true);
+
+        if (hit.name === 'btn_submit_login') {
+          changeDemoScreen('ecommerce');
+          showToast('Simulasi Tap: Login berhasil → Katalog', 'success');
+        } else if (hit.name === 'btn_logout_account') {
+          changeDemoScreen('login');
+          showToast('Simulasi Tap: Keluar Akun → Layar Login', 'info');
+        } else if (hit.name === 'switch_push_notification') {
+          state.demoFormValues.pushEnabled = !state.demoFormValues.pushEnabled;
+          buildDemoTreeAndRender();
+        } else if (hit.name === 'btn_add_cart_macbook' || hit.label === '+ Keranjang') {
+          showToast('Simulasi Tap: Produk ditambahkan ke keranjang', 'success');
+        }
+        return;
+      }
+
+      if (!state.live.connected || !state.live.sessionId) {
+        showToast('Belum terhubung ke macOS Bridge', 'warn');
         return;
       }
 
       try {
-        const sourceData = await bridgeFetch('/source?format=json');
-        ingestAccessibilityTree(sourceData);
-        showToast('UI Hierarchy terbaru dimuat dari macOS', 'success');
+        await bridgeFetch(`/session/${state.live.sessionId}/wda/tap/0`, {
+          method: 'POST',
+          body: JSON.stringify({ x: ptX, y: ptY })
+        });
+        setTimeout(refreshSourceTree, 650);
       } catch (err) {
-        showToast(`Gagal refresh UI Tree: ${err.message}`, 'error');
+        showToast(`Gagal mengirim Tap: ${err.message}`, 'error');
+      }
+    }
+
+    function executeElementTap() {
+      const node = state.flatNodes.find((n) => n.uid === state.selectedUid);
+      if (!node || !node.rect) return;
+      const cx = Math.round(node.rect.x + node.rect.width / 2);
+      const cy = Math.round(node.rect.y + node.rect.height / 2);
+      sendTapCoordinate(cx, cy);
+    }
+
+    async function executeElementSendKeys() {
+      const input = document.getElementById('quick-send-keys-input');
+      const text = input ? input.value : '';
+      if (!text) {
+        showToast('Ketik teks terlebih dahulu', 'warn');
+        return;
+      }
+
+      const node = state.flatNodes.find((n) => n.uid === state.selectedUid);
+      if (state.appMode === 'demo') {
+        if (node && node.name === 'input_email_address') {
+          state.demoFormValues.email = text;
+        } else if (node && node.name === 'search_product_bar') {
+          state.demoFormValues.search = text;
+        }
+        buildDemoTreeAndRender();
+        input.value = '';
+        showToast(`Simulasi Send Keys: "${text}"`, 'success');
+        return;
+      }
+
+      if (!state.live.connected || !state.live.sessionId) {
+        showToast('Belum terhubung ke macOS Bridge', 'warn');
+        return;
+      }
+
+      try {
+        await bridgeFetch(`/session/${state.live.sessionId}/wda/keys`, {
+          method: 'POST',
+          body: JSON.stringify({ value: text.split('') })
+        });
+        input.value = '';
+        showToast('Teks terkirim ke Simulator macOS', 'success');
+        setTimeout(refreshSourceTree, 550);
+      } catch (err) {
+        showToast(`Gagal Send Keys: ${err.message}`, 'error');
       }
     }
 
     async function triggerHomeButton() {
       if (state.appMode === 'demo') {
         changeDemoScreen('login');
-        showToast('Tombol Home ditekan (Reset ke Layar Utama)', 'info');
+        showToast('Simulasi Tombol Home iOS', 'info');
+        return;
+      }
+      if (!state.live.connected) {
+        showToast('Belum terhubung ke macOS Bridge', 'warn');
         return;
       }
       try {
-        await bridgeFetch('/wda/homescreen', { method: 'POST' });
-        showToast('Perintah Home Screen dikirim ke Simulator', 'success');
-        setTimeout(() => refreshSourceTree(), 500);
+        await bridgeFetch('/wda/homescreen', { method: 'POST', body: '{}' });
+        setTimeout(refreshSourceTree, 750);
       } catch (err) {
         showToast(`Gagal menekan Home: ${err.message}`, 'error');
       }
@@ -2201,45 +1878,75 @@ cloudflared tunnel --url http://localhost:3001</pre>
 
     function downloadSnapshot() {
       if (!state.rootNode) return;
-      const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(state.rootNode, null, 2));
+      const jsonStr = JSON.stringify(state.rootNode, null, 2);
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.setAttribute('href', dataStr);
-      a.setAttribute('download', `ios-accessibility-tree-${Date.now()}.json`);
-      document.body.appendChild(a);
+      a.href = url;
+      a.download = `ios-accessibility-tree-${Date.now()}.json`;
       a.click();
-      a.remove();
-      showToast('Snapshot JSON Accessibility Tree diunduh!', 'success');
+      URL.revokeObjectURL(url);
+      showToast('Snapshot JSON Accessibility Tree diunduh', 'success');
     }
 
     // =========================================================================
-    // 11. NAVIGATION & TOOLBAR CONTROLS
+    // 9. UI CONTROLS & INITIALIZATION
     // =========================================================================
-    function switchAppMode(newMode) {
-      state.appMode = newMode;
+    function switchAppMode(mode) {
+      state.appMode = mode;
       const btnDemo = document.getElementById('btn-mode-demo');
       const btnLive = document.getElementById('btn-mode-live');
       const demoBar = document.getElementById('demo-controls-bar');
       const liveBar = document.getElementById('live-controls-bar');
       const demoCanvas = document.getElementById('demo-screen-canvas');
       const liveWrapper = document.getElementById('live-stream-wrapper');
+      const liveDot = document.getElementById('live-mode-dot');
 
-      if (newMode === 'demo') {
-        btnDemo.className = 'px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 bg-cyan-600 text-white shadow-sm';
-        btnLive.className = 'px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 text-slate-400 hover:text-slate-200';
-        demoBar.classList.remove('hidden');
-        liveBar.classList.add('hidden');
-        liveBar.classList.remove('flex');
-        demoCanvas.classList.remove('hidden');
-        liveWrapper.classList.add('hidden');
-        buildDemoTreeAndHTML();
-      } else {
+      if (mode === 'live') {
         btnLive.className = 'px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 bg-cyan-600 text-white shadow-sm';
         btnDemo.className = 'px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 text-slate-400 hover:text-slate-200';
+        liveDot.className = 'w-2 h-2 rounded-full bg-emerald-300';
         demoBar.classList.add('hidden');
         liveBar.classList.remove('hidden');
         liveBar.classList.add('flex');
         demoCanvas.classList.add('hidden');
         liveWrapper.classList.remove('hidden');
+        updateDeviceViewportSize();
+      } else {
+        btnDemo.className = 'px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 bg-cyan-600 text-white shadow-sm';
+        btnLive.className = 'px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 text-slate-400 hover:text-slate-200';
+        liveDot.className = 'w-2 h-2 rounded-full bg-slate-500';
+        liveBar.classList.add('hidden');
+        liveBar.classList.remove('flex');
+        demoBar.classList.remove('hidden');
+        liveWrapper.classList.add('hidden');
+        demoCanvas.classList.remove('hidden');
+        buildDemoTreeAndRender();
+      }
+    }
+
+    function changeDemoScreen(screen) {
+      state.demoScreen = screen;
+      const selectEl = document.getElementById('demo-screen-select');
+      if (selectEl) selectEl.value = screen;
+      buildDemoTreeAndRender();
+    }
+
+    function changeDeviceProfile(profileKey) {
+      state.deviceKey = profileKey;
+      if (state.appMode === 'demo') {
+        buildDemoTreeAndRender();
+      } else {
+        updateDeviceViewportSize();
+      }
+    }
+
+    function toggleOrientation() {
+      state.orientation = state.orientation === 'portrait' ? 'landscape' : 'portrait';
+      if (state.appMode === 'demo') {
+        buildDemoTreeAndRender();
+      } else {
+        updateDeviceViewportSize();
       }
     }
 
@@ -2252,67 +1959,84 @@ cloudflared tunnel --url http://localhost:3001</pre>
       if (mode === 'inspect') {
         btnInspect.className = 'px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1.5 bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 transition-all';
         btnTap.className = 'px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1.5 text-slate-400 hover:text-slate-200 transition-all';
-        svg.classList.remove('cursor-pointer');
-        svg.classList.add('cursor-crosshair');
+        svg.style.cursor = 'crosshair';
       } else {
         btnTap.className = 'px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 transition-all';
         btnInspect.className = 'px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1.5 text-slate-400 hover:text-slate-200 transition-all';
-        svg.classList.remove('cursor-crosshair');
-        svg.classList.add('cursor-pointer');
-        state.hoveredUid = null;
-        updateSvgHighlightBoxes();
+        svg.style.cursor = 'pointer';
       }
     }
 
     function toggleAllBoundingBoxes() {
       state.showAllBoxes = !state.showAllBoxes;
       const btn = document.getElementById('btn-toggle-boxes');
-      if (state.showAllBoxes) {
-        btn.classList.add('border-cyan-500', 'text-cyan-300', 'bg-cyan-500/15');
-      } else {
-        btn.classList.remove('border-cyan-500', 'text-cyan-300', 'bg-cyan-500/15');
-      }
-      renderSvgOverlay();
-    }
-
-    function changeDemoScreen(screenKey) {
-      state.demoScreen = screenKey;
-      document.getElementById('demo-screen-select').value = screenKey;
-      state.selectedUid = null;
-      buildDemoTreeAndHTML();
-    }
-
-    function changeDeviceProfile(profileKey) {
-      state.deviceKey = profileKey;
-      updateDeviceViewportSize();
-      if (state.appMode === 'demo') buildDemoTreeAndHTML();
-      else renderSvgOverlay();
-    }
-
-    function toggleOrientation() {
-      state.orientation = state.orientation === 'portrait' ? 'landscape' : 'portrait';
-      updateDeviceViewportSize();
-      if (state.appMode === 'demo') buildDemoTreeAndHTML();
-      else renderSvgOverlay();
+      btn.classList.toggle('text-cyan-300', state.showAllBoxes);
+      btn.classList.toggle('border-cyan-500/50', state.showAllBoxes);
+      renderAllBoundingBoxes();
     }
 
     function toggleSetupModal(show) {
       const modal = document.getElementById('setup-modal');
+      if (!modal) return;
       if (show) modal.classList.remove('hidden');
       else modal.classList.add('hidden');
     }
 
-    // =========================================================================
-    // 12. INISIALISASI SAAT HALAMAN DIMUAT
-    // =========================================================================
-    window.addEventListener('resize', () => {
-      updateDeviceViewportSize();
-    });
+    // Bind SVG Pointer Events
+    function setupSvgOverlayListeners() {
+      const svg = document.getElementById('inspector-svg');
+      const floatingBadge = document.getElementById('hover-floating-badge');
+      const coordsText = document.getElementById('telemetry-coords');
+
+      svg.addEventListener('mousemove', (e) => {
+        const bounds = svg.getBoundingClientRect();
+        const { width, height } = getLogicalDimensions();
+        const ptX = Math.max(0, Math.min(width, Math.round(((e.clientX - bounds.left) / bounds.width) * width)));
+        const ptY = Math.max(0, Math.min(height, Math.round(((e.clientY - bounds.top) / bounds.height) * height)));
+
+        coordsText.textContent = `X: ${ptX} pt, Y: ${ptY} pt`;
+
+        const hit = findDeepestNodeAt(ptX, ptY);
+        hoverNodeByUid(hit ? hit.uid : null);
+
+        if (hit && state.interactionMode === 'inspect') {
+          const shortType = hit.type.replace('XCUIElementType', '');
+          floatingBadge.textContent = hit.name ? `${shortType} #${hit.name}` : `${shortType} "${hit.label || 'no-id'}"`;
+          floatingBadge.style.left = `${Math.min(e.clientX - bounds.left + 10, bounds.width - 150)}px`;
+          floatingBadge.style.top = `${Math.max(e.clientY - bounds.top - 24, 6)}px`;
+          floatingBadge.classList.remove('hidden');
+        } else {
+          floatingBadge.classList.add('hidden');
+        }
+      });
+
+      svg.addEventListener('mouseleave', () => {
+        hoverNodeByUid(null);
+        floatingBadge.classList.add('hidden');
+        coordsText.textContent = 'X: -- pt, Y: -- pt';
+      });
+
+      svg.addEventListener('click', (e) => {
+        const bounds = svg.getBoundingClientRect();
+        const { width, height } = getLogicalDimensions();
+        const ptX = Math.max(0, Math.min(width, Math.round(((e.clientX - bounds.left) / bounds.width) * width)));
+        const ptY = Math.max(0, Math.min(height, Math.round(((e.clientY - bounds.top) / bounds.height) * height)));
+
+        if (state.interactionMode === 'tap') {
+          sendTapCoordinate(ptX, ptY);
+        } else {
+          const hit = findDeepestNodeAt(ptX, ptY);
+          if (hit) selectNodeByUid(hit.uid, true);
+        }
+      });
+    }
+
+    window.addEventListener('resize', updateDeviceViewportSize);
 
     window.addEventListener('DOMContentLoaded', () => {
       loadBridgeCredentials();
-      updateDeviceViewportSize();
-      buildDemoTreeAndHTML();
+      setupSvgOverlayListeners();
+      buildDemoTreeAndRender();
     });
   </script>
 </body>
